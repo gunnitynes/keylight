@@ -276,7 +276,8 @@ function loadSong(ref, { resetTranspose = true } = {}) {
   const src = songSource(ref);
   if (!src) return false;
   S.songRef = ref;
-  if (resetTranspose) S.transpose = 0;
+  if (resetTranspose) S.transpose = ref.mine != null ? (src.transpose || 0) : 0;
+  if (ref.mine != null) { src.transpose = S.transpose; src.opened = Date.now(); }
   const items0 = parseSheet(src.text);
   if (!items0.length) return false;
   const orig = items0.map(it => parseChord(it.sym)).filter(Boolean);
@@ -347,6 +348,10 @@ function renderSong() {
     return;
   }
   $('songTitle').textContent = song.title;
+  const inBook = S.songRef && S.songRef.mine != null;
+  $('bookBtn').textContent = inBook ? '★' : '☆';
+  $('bookBtn').classList.toggle('on', inBook);
+  $('bookBtn').title = inBook ? 'In your songbook (tap to remove)' : 'Add to songbook';
   $('keyName').textContent = keyName(song.key);
   $('tAmt').textContent = S.transpose ? (S.transpose > 0 ? '+' : '') + S.transpose + ' st' : 'original';
   $('voiceBtn').textContent = S.smooth ? 'Smooth' : 'Root pos.';
@@ -497,44 +502,61 @@ function renderSongList() {
   const list = $('songList');
   list.textContent = '';
   const match = s => !q || norm(s.title + ' ' + (s.artist || '')).includes(q);
+  const book = S.mySongs.slice().sort((a, b) => (b.opened || b.added || 0) - (a.opened || a.added || 0));
+  const bookFor = title => S.mySongs.find(x => x.fromLib === title);
   const groups = [
-    ['My songs', S.mySongs.filter(match).map(s => ({ s, ref: { mine: s.id }, mine: true }))],
+    ['Songbook', book.filter(match).map(s => ({ s, ref: { mine: s.id }, mine: true }))],
     ['Songs', LIBRARY.map((s, i) => ({ s, ref: { lib: i } })).filter(x => x.s.artist !== 'Progression' && match(x.s))],
     ['Progressions', LIBRARY.map((s, i) => ({ s, ref: { lib: i } })).filter(x => x.s.artist === 'Progression' && match(x.s))],
   ];
   let any = false;
   for (const [name, items] of groups) {
-    if (!items.length) continue;
-    any = true;
-    const g = document.createElement('div');
-    g.className = 'grp';
-    g.textContent = name;
-    list.appendChild(g);
+    const isBook = name === 'Songbook';
+    if (!items.length && !(isBook && !q)) continue;
+    any = any || items.length > 0;
+    const row = document.createElement('div');
+    row.className = 'grprow';
+    row.innerHTML = `<div class="grp"></div>`;
+    row.firstChild.textContent = isBook ? `Songbook${S.mySongs.length ? ' · ' + S.mySongs.length : ''}` : name;
+    if (isBook) {
+      const act = document.createElement('div');
+      act.className = 'grpact';
+      if (S.mySongs.length) act.appendChild(mkBtn('Back up', exportBook));
+      act.appendChild(mkBtn('Restore', () => $('restoreFile').click()));
+      row.appendChild(act);
+    }
+    list.appendChild(row);
+    if (isBook && !S.mySongs.length) {
+      const h = document.createElement('div');
+      h.className = 'bookhint';
+      h.textContent = 'Your songbook is empty. Tap ☆ next to a song’s name to keep it here — songs you paste are saved automatically. Each song remembers its key.';
+      list.appendChild(h);
+    }
     for (const { s, ref, mine } of items) {
       const b = document.createElement('button');
       b.className = 'it';
-      b.innerHTML = `<span class="t"></span><span class="a"></span>${mine ? '<span class="del" title="Delete">✕</span>' : ''}`;
+      const saved = !mine && bookFor(s.title);
+      b.innerHTML = `<span class="t"></span><span class="a"></span>`
+        + (saved ? '<span class="mark" title="In your songbook">★</span>' : '')
+        + (mine ? '<span class="ed" title="Edit chords">✎</span><span class="del" title="Remove from songbook">✕</span>' : '');
       b.querySelector('.t').textContent = s.title;
-      b.querySelector('.a').textContent = s.artist && s.artist !== 'Progression' ? s.artist : '';
+      const who = s.artist && s.artist !== 'Progression' ? s.artist : '';
+      const key = mine && s.transpose ? `${s.transpose > 0 ? '+' : ''}${s.transpose} st` : '';
+      b.querySelector('.a').textContent = [who, key].filter(Boolean).join(' · ');
       b.onclick = e => {
-        if (e.target.classList.contains('del')) {
-          if (confirm(`Delete “${s.title}” from your songs?`)) {
-            S.mySongs = S.mySongs.filter(x => x.id !== s.id);
-            save();
-            renderSongList();
-          }
-          return;
-        }
-        loadSong(ref);
+        if (e.target.classList.contains('del')) { removeFromBook(s.id, true); renderSongList(); return; }
+        if (e.target.classList.contains('ed')) { editBookSong(s.id); return; }
+        loadSong(saved ? { mine: saved.id } : ref);
+        save();
         closeSheets();
       };
       list.appendChild(b);
     }
   }
-  if (!any) {
+  if (!any && q) {
     const d = document.createElement('div');
     d.className = 'none';
-    d.textContent = `“${$('songSearch').value.trim()}” isn't in the built-in list. Use the links on the right to find its chords, then paste them.`;
+    d.textContent = `“${$('songSearch').value.trim()}” isn't in the built-in list. Use the chord-site links to find its chords, then paste them below.`;
     list.appendChild(d);
   }
 }
@@ -543,7 +565,7 @@ function updateWebLinks() {
   const q = $('songSearch').value.trim();
   const box = $('webLinks');
   box.textContent = '';
-  if (!q) { box.innerHTML = '<span class="hint">Type a song name on the left to search chord sites.</span>'; return; }
+  if (!q) { box.innerHTML = '<span class="hint">Type a song name in the search box to look it up on chord sites.</span>'; return; }
   const enc = encodeURIComponent(q);
   const links = [
     ['Ultimate Guitar', `https://www.ultimate-guitar.com/search.php?search_type=title&value=${enc}`],
@@ -579,7 +601,8 @@ function savePasted() {
     if (s) { s.title = title; s.text = text; }
   } else {
     id = 's' + Date.now().toString(36);
-    S.mySongs.unshift({ id, title, artist: '', text });
+    S.mySongs.unshift({ id, title, artist: '', text, added: Date.now(), transpose: 0 });
+    askPersist();
   }
   save();
   loadSong({ mine: id });
@@ -589,6 +612,114 @@ function savePasted() {
   delete $('pasteGo').dataset.edit;
   $('pasteGo').textContent = 'Save & play';
   updatePasteCount();
+}
+
+// ---------------- songbook ----------------
+function mkBtn(label, fn) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.onclick = e => { e.stopPropagation(); fn(); };
+  return b;
+}
+
+let toastTimer = null;
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 2200);
+}
+
+function askPersist() {
+  // ask the browser not to clear the songbook when space runs low
+  try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {}
+}
+
+function toggleBook() {
+  if (!R.song || !S.songRef) return;
+  if (S.songRef.mine != null) { removeFromBook(S.songRef.mine, true); return; }
+  const src = songSource(S.songRef);
+  let entry = S.mySongs.find(x => x.fromLib === src.title);
+  if (!entry) {
+    entry = { id: 's' + Date.now().toString(36), title: src.title, artist: src.artist === 'Progression' ? '' : (src.artist || ''),
+      text: src.text, fromLib: src.title, added: Date.now(), transpose: S.transpose };
+    S.mySongs.unshift(entry);
+  }
+  entry.transpose = S.transpose;
+  S.songRef = { mine: entry.id };
+  askPersist();
+  save();
+  renderSong();
+  toast('Saved to your songbook');
+}
+
+function removeFromBook(id, ask) {
+  const s = S.mySongs.find(x => x.id === id);
+  if (!s) return;
+  if (ask && !confirm(s.fromLib ? `Remove “${s.title}” from your songbook?` : `Remove “${s.title}” from your songbook? You pasted these chords yourself, so they will be deleted.`)) return;
+  S.mySongs = S.mySongs.filter(x => x.id !== id);
+  if (S.songRef && S.songRef.mine === id) {
+    const li = s.fromLib ? LIBRARY.findIndex(x => x.title === s.fromLib) : -1;
+    S.songRef = li >= 0 ? { lib: li } : null; // the song stays on screen
+  }
+  save();
+  if (S.mode === 'song' && R.song) renderSong();
+  toast('Removed from your songbook');
+}
+
+function editBookSong(id) {
+  const s = S.mySongs.find(x => x.id === id);
+  if (!s) return;
+  openSongSheet();
+  $('pasteTitle').value = s.title;
+  $('pasteTitle').dataset.auto = '0';
+  $('pasteText').value = s.text;
+  $('pasteGo').dataset.edit = id;
+  $('pasteGo').textContent = 'Save changes';
+  updatePasteCount();
+  $('pasteText').focus();
+}
+
+function exportBook() {
+  const data = JSON.stringify({ app: 'keylight', kind: 'songbook', version: 1, saved: new Date().toISOString(), songs: S.mySongs }, null, 1);
+  const blob = new Blob([data], { type: 'application/json' });
+  const name = `keylight-songbook-${new Date().toISOString().slice(0, 10)}.json`;
+  const file = new File([blob], name, { type: 'application/json' });
+  // phones: the share sheet lets you save to Files, AirDrop, mail…
+  if (navigator.canShare && navigator.canShare({ files: [file] }) && /iPhone|iPad|Android/i.test(navigator.userAgent)) {
+    navigator.share({ files: [file], title: 'Keylight songbook' }).catch(() => {});
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+async function importBook(file) {
+  try {
+    const d = JSON.parse(await file.text());
+    const songs = Array.isArray(d) ? d : d.songs;
+    if (!Array.isArray(songs)) throw new Error('no songs');
+    let added = 0;
+    for (const s of songs) {
+      if (!s || typeof s.text !== 'string' || !parseSheet(s.text).length) continue;
+      const dup = S.mySongs.find(x => x.title === s.title && x.text === s.text);
+      if (dup) continue;
+      const id = S.mySongs.some(x => x.id === s.id) || !s.id ? 's' + Date.now().toString(36) + added : String(s.id);
+      S.mySongs.push({ id, title: String(s.title || 'Song'), artist: String(s.artist || ''), text: s.text,
+        fromLib: s.fromLib || undefined, added: s.added || Date.now(), opened: s.opened, transpose: +s.transpose || 0 });
+      added++;
+    }
+    save();
+    renderSongList();
+    toast(added ? `Restored ${added} song${added > 1 ? 's' : ''}` : 'Nothing new in that file');
+  } catch {
+    toast('That file is not a Keylight songbook');
+  }
 }
 
 function closeSheets() {
@@ -649,8 +780,11 @@ function init() {
   $('pasteText').addEventListener('input', updatePasteCount);
   $('pasteTitle').addEventListener('input', () => { $('pasteTitle').dataset.auto = '0'; });
   $('pasteGo').onclick = savePasted;
-  $('tUp').onclick = () => { if (R.song) { S.transpose = mod(S.transpose + 1 + 6) - 6; const i = R.idx; loadSong(S.songRef, { resetTranspose: false }); goTo(i); } };
-  $('tDown').onclick = () => { if (R.song) { S.transpose = mod(S.transpose - 1 + 6) - 6; const i = R.idx; loadSong(S.songRef, { resetTranspose: false }); goTo(i); } };
+  const shift = d => { if (R.song) { S.transpose = mod(S.transpose + d + 6) - 6; const i = R.idx; loadSong(S.songRef, { resetTranspose: false }); save(); goTo(i); } };
+  $('tUp').onclick = () => shift(1);
+  $('tDown').onclick = () => shift(-1);
+  $('bookBtn').onclick = toggleBook;
+  $('restoreFile').addEventListener('change', e => { const f = e.target.files[0]; if (f) importBook(f); e.target.value = ''; });
   $('voiceBtn').onclick = () => { S.smooth = !S.smooth; save(); if (R.song) { const i = R.idx; loadSong(S.songRef, { resetTranspose: false }); goTo(i); } };
   $('prevBtn').onclick = () => R.song && goTo(R.idx - 1);
   $('nextBtn').onclick = () => R.song && goTo(R.idx + 1);
@@ -658,17 +792,7 @@ function init() {
   $('sens').addEventListener('input', e => { S.sens = +e.target.value; R.matcher.sens = S.sens; save(); });
   $('sNext').onclick = () => R.song && goTo(R.idx + 1);
   $('sSym').onclick = () => R.song && playMidis(R.song.voicings[R.idx].all.map(x => x.midi));
-  $('songTitle').parentElement.addEventListener('dblclick', () => {
-    const src = songSource(S.songRef);
-    if (src && S.songRef.mine) {
-      openSongSheet();
-      $('pasteTitle').value = src.title;
-      $('pasteText').value = src.text;
-      $('pasteGo').dataset.edit = S.songRef.mine;
-      $('pasteGo').textContent = 'Save changes';
-      updatePasteCount();
-    }
-  });
+  $('songTitle').parentElement.addEventListener('dblclick', () => { if (S.songRef && S.songRef.mine) editBookSong(S.songRef.mine); });
 
   // page-turner pedals and keyboards send arrows / page keys / space
   document.addEventListener('keydown', e => {
