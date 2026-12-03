@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#07070F">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="description" content="See any piano chord on a keyboard — inversions, theory, and a song mode that listens and shows the next chord.">
+<title>Keylight — piano chords</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand">KEYLIGHT</div>
+  <nav class="tabs" role="tablist">
+    <button class="tab" data-mode="chord" role="tab">Chord</button>
+    <button class="tab" data-mode="song" role="tab">Song</button>
+  </nav>
+  <div class="bar-right">
+    <button id="theoryBtn" class="ghost-btn" title="Chord theory">Theory</button>
+  </div>
+</header>
+
+<main id="main">
+  <!-- CHORD LOOKUP -->
+  <section id="chordView" class="view">
+    <div class="row inputrow">
+      <input id="chordInput" type="text" inputmode="text" placeholder="Type a chord — Am7/F, Cmaj9, G/B…" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done">
+      <div id="recent" class="chips"></div>
+    </div>
+    <div class="row display">
+      <div class="namebox">
+        <div class="sym" id="cSym">—</div>
+        <div class="long" id="cLong"></div>
+        <div class="aka" id="cAka"></div>
+      </div>
+      <div class="controls">
+        <div class="seg" id="invs"></div>
+        <div class="btnrow">
+          <button id="hearBtn" class="btn">▶ Hear</button>
+          <button id="lhBtn" class="btn" title="Left-hand bass note">LH bass: Auto</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SONG ASSISTANT -->
+  <section id="songView" class="view" hidden>
+    <div class="row songbar">
+      <button id="songPick" class="btn songtitle"><span id="songTitle">Choose a song</span> <span class="caret">▾</span></button>
+      <div class="transpose">
+        <button id="tDown" class="btn sq" title="Transpose down">−</button>
+        <div class="keylabel"><span id="keyName">—</span><small id="tAmt"></small></div>
+        <button id="tUp" class="btn sq" title="Transpose up">+</button>
+      </div>
+      <button id="voiceBtn" class="btn" title="How chords are voiced">Smooth</button>
+      <button id="listenBtn" class="btn listen" title="Listen and follow">🎤 Listen</button>
+    </div>
+    <div id="strip" class="strip"></div>
+    <div class="row songnow">
+      <button id="prevBtn" class="btn nav" title="Previous chord">‹</button>
+      <div class="now">
+        <div class="nowsym"><span id="sSym">—</span><span id="sRoman" class="roman"></span></div>
+        <div class="nowsub" id="sSub"></div>
+      </div>
+      <div class="next">
+        <div class="nextlbl">NEXT</div>
+        <div class="nextsym" id="sNext">—</div>
+      </div>
+      <button id="nextBtn" class="btn nav" title="Next chord">›</button>
+    </div>
+    <div id="listenBar" class="listenbar" hidden>
+      <span id="listenState">Listening…</span>
+      <span class="meter"><i id="meterFill"></i></span>
+      <label class="sens">Easy <input id="sens" type="range" min="0" max="1" step="0.05"> </label>
+    </div>
+  </section>
+
+  <div id="rotateHint" class="rotate" hidden>
+    <span>↻ Turn your phone sideways for a bigger keyboard</span>
+    <button id="rotateX" aria-label="Dismiss">✕</button>
+  </div>
+
+  <div id="kbWrap" class="kbwrap">
+    <svg id="kb" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Piano keyboard"></svg>
+  </div>
+</main>
+
+<!-- Theory sheet -->
+<div id="theorySheet" class="sheet" hidden>
+  <div class="sheet-card">
+    <button class="sheet-x" data-close>✕</button>
+    <div id="theoryBody"></div>
+  </div>
+</div>
+
+<!-- Song library / paste sheet -->
+<div id="songSheet" class="sheet" hidden>
+  <div class="sheet-card wide">
+    <button class="sheet-x" data-close>✕</button>
+    <div class="sheet-cols">
+      <div class="col">
+        <h3>FIND A SONG</h3>
+        <input id="songSearch" type="search" placeholder="Search songs and progressions" autocomplete="off">
+        <div id="songList" class="songlist"></div>
+      </div>
+      <div class="col">
+        <h3>PASTE CHORDS</h3>
+        <p class="hint">Copy chords from any song page and paste them here. Lyrics and section names are sorted out automatically.</p>
+        <div id="webLinks" class="weblinks"></div>
+        <input id="pasteTitle" type="text" placeholder="Song title" autocomplete="off">
+        <textarea id="pasteText" rows="6" placeholder="[Verse]&#10;Am        F&#10;  lyrics are fine…&#10;C         G"></textarea>
+        <div class="pastefoot">
+          <span id="pasteCount" class="hint"></span>
+          <button id="pasteGo" class="btn primary">Save &amp; play</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

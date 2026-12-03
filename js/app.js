@@ -1,0 +1,699 @@
+import {
+  parseChord, voice, inversionCount, inversionLabel, alsoKnownAs, buildDescription, usesBass,
+  smoothInversion, estimateKey, keyName, keyUsesFlats, transposeSymbol, romanNumeral, mod,
+} from './chords.js';
+import { LIBRARY, parseSheet } from './songs.js';
+import { ChordMatcher, MicListener, MidiListener } from './listen.js';
+
+const $ = id => document.getElementById(id);
+const STORE = 'keylight.v1';
+
+// ---------------- state ----------------
+const S = Object.assign({
+  mode: 'chord',
+  chordText: 'Am7/F',
+  inv: 0,
+  lh: 'auto',
+  recent: ['C', 'Am', 'F', 'G', 'Dm7', 'G7', 'Cmaj7', 'Am7/F'],
+  mySongs: [],
+  songRef: null,      // {lib: index} or {mine: id}
+  transpose: 0,
+  smooth: true,
+  sens: 0.5,
+  rotateDismissed: false,
+}, load());
+const R = {               // runtime (not saved)
+  chord: null,
+  song: null,             // { title, artist, items:[{sym, section}], chords:[parsed], voicings, key, range }
+  idx: 0,
+  listening: false,
+  listener: null,
+  midi: null,
+  matcher: new ChordMatcher(),
+  heard: new Set(),
+  held: new Set(),
+  midiArmed: false,
+};
+
+function load() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
+function save() {
+  const { mode, chordText, inv, lh, recent, mySongs, songRef, transpose, smooth, sens, rotateDismissed } = S;
+  try { localStorage.setItem(STORE, JSON.stringify({ mode, chordText, inv, lh, recent, mySongs, songRef, transpose, smooth, sens, rotateDismissed })); } catch {}
+}
+
+// ---------------- audio ----------------
+let actx = null;
+function audio() {
+  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+  if (actx.state !== 'running') actx.resume();
+  return actx;
+}
+function playMidis(midis, strum = 0.03) {
+  const c = audio();
+  const t0 = c.currentTime + 0.03;
+  const master = c.createGain();
+  master.gain.value = 0.42 / Math.sqrt(Math.max(1, midis.length));
+  const lp = c.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = 3800;
+  master.connect(lp).connect(c.destination);
+  midis.slice().sort((a, b) => a - b).forEach((m, i) => {
+    const f = 440 * 2 ** ((m - 69) / 12);
+    const t = t0 + i * strum;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(1, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.35, t + 0.35);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 2.8);
+    g.connect(master);
+    for (const [h, a] of [[1, 1], [2, 0.4], [3, 0.14], [4, 0.07], [5, 0.03]]) {
+      const o = c.createOscillator();
+      o.frequency.value = f * h * (1 + 0.0003 * h * h);
+      const og = c.createGain();
+      og.gain.value = a * (m < 50 ? 1.2 : 1);
+      o.connect(og).connect(g);
+      o.start(t);
+      o.stop(t + 2.9);
+    }
+  });
+}
+
+// ---------------- keyboard ----------------
+const WHITE_PCS = [0, 2, 4, 5, 7, 9, 11];
+const isWhite = m => WHITE_PCS.includes(mod(m));
+const KW = 24, KH = 100, BW = 14.5, BH = 62;
+const NS = 'http://www.w3.org/2000/svg';
+
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+// notes: [{midi, hand, name, label}], ghost: [midi], heard: Set(pc), held: Set(midi)
+// span: [lowest, highest] midi that must stay visible (whole song in song mode)
+let lastKb = null;
+function drawKeyboard(opts) {
+  lastKb = opts;
+  let { lo, hi, notes = [], ghost = [], heard = new Set(), held = new Set(), span } = opts;
+  const svg = $('kb');
+  const box = svg.getBoundingClientRect();
+  const bw = box.width || 800, bh = box.height || 160;
+  // On narrow screens show only the keys that matter
+  if (bw < 620) {
+    const ms = span || notes.map(n => n.midi).concat(ghost);
+    if (ms.length) {
+      let a = Math.min(...ms) - 1, z = Math.max(...ms) + 1;
+      while (!isWhite(a)) a--;
+      while (!isWhite(z)) z++;
+      const whitesIn = () => { let c = 0; for (let m = a; m <= z; m++) if (isWhite(m)) c++; return c; };
+      while (whitesIn() < 10) { z++; while (!isWhite(z)) z++; if (whitesIn() < 10) { a--; while (!isWhite(a)) a--; } }
+      lo = Math.max(lo - 12, a); hi = Math.min(hi + 12, z);
+    }
+  }
+  svg.textContent = '';
+  const whites = [];
+  for (let m = lo; m <= hi; m++) if (isWhite(m)) whites.push(m);
+  const W = whites.length * KW;
+  // key length follows the space available, from stubby to real-piano proportions
+  const KHd = Math.max(80, Math.min(KW * 6.2, W * (bh / bw)));
+  const BHd = KHd * 0.62;
+  const upp = Math.max(W / bw, KHd / bh); // svg units per css pixel
+  const fsW = Math.min(KW * 0.44, 12.5 * upp), fsB = Math.min(BW * 0.5, 10.5 * upp);
+  svg.setAttribute('viewBox', `0 0 ${W} ${KHd}`);
+  svg.setAttribute('preserveAspectRatio', 'xMidYMax meet');
+  const xOf = new Map();
+  whites.forEach((m, i) => xOf.set(m, i * KW));
+  const byMidi = new Map(notes.map(n => [n.midi, n]));
+  const ghostSet = new Set(ghost);
+
+  const gW = el('g', {}, svg), gB = el('g', {}, svg);
+  for (let m = lo; m <= hi; m++) {
+    const white = isWhite(m);
+    let x, w, h;
+    if (white) { x = xOf.get(m); w = KW; h = KHd; }
+    else {
+      const left = xOf.get(m - 1);
+      if (left === undefined || m + 1 > hi) continue;
+      const nudge = { 1: -1.6, 3: 1.6, 6: -2, 8: 0, 10: 2 }[mod(m)];
+      x = left + KW - BW / 2 + nudge; w = BW; h = BHd;
+    }
+    const g = white ? gW : gB;
+    const n = byMidi.get(m);
+    el('rect', { x, y: -4, width: w, height: h + 4, rx: white ? 2.5 : 2, class: (white ? 'w' : 'b') + (n ? ' ' + n.hand : ''), 'data-m': m }, g);
+    const cx = x + w / 2;
+    const fs = white ? fsW : fsB;
+    const ny = h - fs * 0.75;
+    if (n) {
+      el('text', { x: cx, y: ny, class: 'nm' + (white ? '' : ' onb'), 'font-size': fs }, g).textContent = n.name;
+      el('text', { x: cx, y: ny - fs * 1.15, class: 'dg', 'font-size': fs * 0.7 }, g).textContent = n.label;
+      if (heard.has(mod(m))) el('circle', { cx, cy: fs * 1.1, r: fs * 0.42, class: 'heard' }, g);
+    } else if (mod(m) === 0 && white) {
+      el('text', { x: cx, y: h - fs * 0.6, class: 'cmark', 'font-size': fs * 0.62 }, g).textContent = 'C' + (Math.floor(m / 12) - 1);
+    }
+    if (ghostSet.has(m)) el('circle', { cx, cy: ny - fs * 2.7, r: fs * 0.48, class: 'ghost', 'stroke-width': fs * 0.17 }, g);
+    if (held.has(m)) el('rect', { x: x + 1.5, y: 1, width: w - 3, height: h - 2.5, rx: 2, class: 'held' }, g);
+  }
+}
+window.addEventListener('resize', () => { if (lastKb) requestAnimationFrame(() => drawKeyboard(lastKb)); });
+
+function rangeFor(withBass) { return withBass ? [40, 76] : [52, 76]; }
+
+// ---------------- chord view ----------------
+function setChord(text, { keepInv = false, addRecent = false } = {}) {
+  const raw = text.trim();
+  const fixed = raw ? raw[0].toUpperCase() + raw.slice(1) : '';
+  const ch = parseChord(fixed);
+  $('chordInput').classList.toggle('bad', !!raw && !ch);
+  if (!ch) return false;
+  ch.input = ch.symbol.replace(/♭/g, 'b').replace(/♯/g, '#'); // tidy: "dm7b5/ab" -> "Dm7b5/Ab"
+  R.chord = ch;
+  S.chordText = ch.input;
+  if (!keepInv) S.inv = 0;
+  if (addRecent) {
+    S.recent = [ch.input].concat(S.recent.filter(r => r !== ch.input)).slice(0, 14);
+  }
+  save();
+  renderChord();
+  return true;
+}
+
+function renderChord() {
+  const ch = R.chord;
+  if (!ch) return;
+  const n = inversionCount(ch, S.lh);
+  S.inv = mod(S.inv, n);
+  const v = voice(ch, S.inv, S.lh);
+  $('cSym').textContent = ch.symbol;
+  $('cLong').textContent = ch.longName;
+  const aka = alsoKnownAs(ch);
+  $('cAka').innerHTML = aka.length ? 'Also called ' + aka.map(a => `<b data-aka="${a}">${a}</b>`).join(' · ') : '';
+  const inv = $('invs');
+  inv.textContent = '';
+  for (let i = 0; i < n; i++) {
+    const lab = inversionLabel(ch, S.lh, i);
+    const b = document.createElement('button');
+    b.className = i === S.inv ? 'on' : '';
+    b.innerHTML = `<span>${shortInv(lab.main)}</span><b>${lab.sub}</b>`;
+    b.title = lab.main + ' — ' + lab.sub + ' at the bottom';
+    b.onclick = () => { S.inv = i; save(); renderChord(); playMidis(voice(ch, i, S.lh).all.map(x => x.midi)); };
+    inv.appendChild(b);
+  }
+  $('lhBtn').textContent = 'LH bass: ' + (ch.bass ? 'On' : { auto: 'Auto', on: 'On', off: 'Off' }[S.lh]);
+  $('lhBtn').disabled = !!ch.bass;
+  const recent = $('recent');
+  recent.textContent = '';
+  for (const r of S.recent) {
+    const b = document.createElement('button');
+    b.className = 'chip' + (r === ch.input ? ' on' : '');
+    b.textContent = r.replace(/b(?=\d)/g, '♭').replace(/#/g, '♯');
+    b.onclick = () => { $('chordInput').value = r; setChord(r, { addRecent: false }); };
+    recent.appendChild(b);
+  }
+  const [lo, hi] = rangeFor(!!v.bass);
+  drawKeyboard({ lo, hi, notes: v.all });
+  if (!$('theorySheet').hidden) renderTheory();
+  history.replaceState(null, '', '#' + encodeURIComponent(ch.input));
+}
+
+function shortInv(main) {
+  return main.replace('Root position', 'Root').replace(' inversion', ' inv').replace(' at the bottom', ' low');
+}
+
+// ---------------- theory ----------------
+function currentForTheory() {
+  if (S.mode === 'song' && R.song && R.song.chords.length) {
+    const i = R.idx;
+    return { ch: R.song.chords[i], v: R.song.voicings[i], key: R.song.key };
+  }
+  if (!R.chord) return null;
+  return { ch: R.chord, v: voice(R.chord, S.inv, S.lh), key: null };
+}
+
+function renderTheory() {
+  const cur = currentForTheory();
+  const body = $('theoryBody');
+  if (!cur) { body.innerHTML = '<p class="th-p">Pick a chord first.</p>'; return; }
+  const { ch, v, key } = cur;
+  const notes = ch.tones.map(t => `<div class="th-note"><b>${t.name}</b><span>${t.label}</span></div>`).join('');
+  const bassNote = ch.bass && !ch.tones.some(t => t.pc === ch.bass.pc)
+    ? `<div class="th-note bass"><b>${ch.bass.name}</b><span>bass</span></div>` : '';
+  const formula = ch.tones.map(t => t.label === 'R' ? '1' : t.label).join(' – ');
+  const semis = ch.tones.map(t => mod(t.semis) + (t.semis >= 12 ? 12 : 0)).join(', ');
+  const aka = alsoKnownAs(ch);
+  const omitted = ch.tones.filter(t => !v.all.some(n => mod(n.midi) === t.pc));
+  const lab = inversionLabel(ch, S.mode === 'song' ? 'auto' : S.lh, v.inv);
+  let html = `<div class="th-sym">${ch.symbol}</div><div class="th-long">${ch.longName}</div>`;
+  html += `<div class="th-sec"><h4>Notes</h4><div class="th-notes">${bassNote}${notes}</div></div>`;
+  html += `<div class="th-sec"><h4>How it is built</h4><p class="th-p">${buildDescription(ch)}</p>
+    <p class="th-p">Formula <span class="m">${formula}</span> · semitones above the root <span class="m">${semis}</span></p></div>`;
+  if (aka.length) {
+    html += `<div class="th-sec th-alias"><h4>Other names</h4><p class="th-p">The same notes can also be written ${aka.map(a => `<b>${a}</b>`).join(' or ')}. `
+      + (ch.bass ? `Reading the whole stack from the bass note up gives a single chord name instead of a slash chord.` : `Which name a song uses depends on which note is in the bass and on the harmony around it.`) + `</p></div>`;
+  }
+  html += `<div class="th-sec"><h4>On the keyboard</h4><p class="th-p">`;
+  html += v.bass ? `Left hand plays <b>${v.bass.name}</b> as the bass. ` : '';
+  html += `Right hand: <span class="m">${v.rh.map(n => n.name).join(' ')}</span> (${lab.main.toLowerCase()}). `;
+  html += `An inversion just changes which chord note is at the bottom of your hand — the chord keeps its name, but the sound gets a different weight and the hand moves less between chords.`;
+  if (omitted.length) html += ` To keep it playable with one hand, ${omitted.map(t => t.name + ' (' + (t.label === 'R' ? 'root' : t.label) + ')').join(' and ')} ${omitted.length > 1 ? 'are' : 'is'} left out of the right hand${omitted.some(t => t.label === 'R') ? ' — the left hand already plays the root' : ''}.`;
+  html += `</p></div>`;
+  if (key) {
+    html += `<div class="th-sec"><h4>In this song</h4><p class="th-p">The song is in <b>${keyName(key)}</b>. Here this chord works as <span class="m">${romanNumeral(ch, key)}</span> — the Roman numeral counts up the scale from the key note, so the same pattern can be played in any key.</p></div>`;
+  }
+  body.innerHTML = html;
+}
+
+// ---------------- song ----------------
+function songSource(ref) {
+  if (!ref) return null;
+  if (ref.lib != null) return LIBRARY[ref.lib] || null;
+  if (ref.mine != null) return S.mySongs.find(s => s.id === ref.mine) || null;
+  return null;
+}
+
+function loadSong(ref, { resetTranspose = true } = {}) {
+  const src = songSource(ref);
+  if (!src) return false;
+  S.songRef = ref;
+  if (resetTranspose) S.transpose = 0;
+  const items0 = parseSheet(src.text);
+  if (!items0.length) return false;
+  const orig = items0.map(it => parseChord(it.sym)).filter(Boolean);
+  const k0 = estimateKey(orig);
+  const k1 = { tonic: mod(k0.tonic + S.transpose), minor: k0.minor };
+  const flats = keyUsesFlats(k1);
+  const items = items0.map(it => ({ ...it, sym: transposeSymbol(it.sym, S.transpose, flats) }));
+  const chords = items.map(it => parseChord(it.sym));
+  const voicings = [];
+  let prev = null;
+  for (const ch of chords) {
+    const inv = S.smooth ? smoothInversion(ch, 'auto', prev) : 0;
+    const v = voice(ch, inv, 'auto');
+    voicings.push(v);
+    prev = v.rh.map(n => n.midi);
+  }
+  const withBass = voicings.some(v => v.bass);
+  const allM = voicings.flatMap(v => v.all.map(n => n.midi));
+  R.song = { title: src.title, artist: src.artist, items, chords, voicings, key: k1, range: rangeFor(withBass), span: [Math.min(...allM), Math.max(...allM)] };
+  R.idx = 0;
+  save();
+  renderSong();
+  return true;
+}
+
+function targetFor(i) {
+  const v = R.song.voicings[i], ch = R.song.chords[i];
+  const pcs = [...new Set(v.all.map(n => mod(n.midi)))];
+  const fifth = ch.tones.find(t => t.deg === 5 && t.semis === 7);
+  const bassPc = v.bass ? mod(v.bass.midi) : null;
+  const required = pcs.filter(pc => !(fifth && pc === fifth.pc && pc !== bassPc));
+  return { pcs, required };
+}
+
+function armTarget() {
+  if (!R.song) return;
+  const t = targetFor(R.idx);
+  const prev = R.idx > 0 ? targetFor(R.idx - 1).pcs : null;
+  R.matcher.setTarget(t, prev);
+  R.midiArmed = false;
+  R.heard = new Set();
+}
+
+function goTo(i, { fromListen = false } = {}) {
+  if (!R.song) return;
+  const n = R.song.chords.length;
+  if (i >= n) { i = 0; flashState('Song finished — back to the top', 'ok'); }
+  R.idx = mod(i, n);
+  armTarget();
+  renderSong();
+  if (fromListen && navigator.vibrate) navigator.vibrate(12);
+}
+
+function renderSong() {
+  const song = R.song;
+  const strip = $('strip');
+  strip.textContent = '';
+  if (!song) {
+    $('songTitle').textContent = 'Choose a song';
+    $('keyName').textContent = '—';
+    $('tAmt').textContent = '';
+    $('sSym').textContent = '—';
+    $('sRoman').textContent = '';
+    $('sSub').textContent = 'Pick a song or progression, or paste chords from anywhere.';
+    $('sNext').textContent = '—';
+    strip.innerHTML = '<span class="empty">No song loaded</span>';
+    drawKeyboard({ lo: 52, hi: 76 });
+    return;
+  }
+  $('songTitle').textContent = song.title;
+  $('keyName').textContent = keyName(song.key);
+  $('tAmt').textContent = S.transpose ? (S.transpose > 0 ? '+' : '') + S.transpose + ' st' : 'original';
+  $('voiceBtn').textContent = S.smooth ? 'Smooth' : 'Root pos.';
+  const n = song.chords.length;
+  song.items.forEach((it, i) => {
+    if (it.section) {
+      const s = document.createElement('span');
+      s.className = 'sec';
+      s.textContent = it.section;
+      strip.appendChild(s);
+    }
+    const b = document.createElement('button');
+    b.className = 'sc' + (i === R.idx ? ' cur' : i < R.idx ? ' done' : '') + (i === (R.idx + 1) % n && n > 1 ? ' nx' : '');
+    b.textContent = song.chords[i].symbol;
+    b.onclick = () => goTo(i);
+    strip.appendChild(b);
+  });
+  const cur = strip.querySelector('.cur');
+  if (cur) strip.scrollLeft = cur.offsetLeft - strip.clientWidth * 0.3;
+
+  const ch = song.chords[R.idx];
+  const v = song.voicings[R.idx];
+  const nx = song.chords[(R.idx + 1) % n];
+  const nv = song.voicings[(R.idx + 1) % n];
+  $('sSym').textContent = ch.symbol;
+  $('sRoman').textContent = romanNumeral(ch, song.key);
+  const lab = inversionLabel(ch, 'auto', v.inv);
+  $('sSub').textContent = `${ch.longName} · ${lab.main.toLowerCase()} · ${R.idx + 1}/${n}`;
+  $('sNext').textContent = n > 1 ? nx.symbol : '—';
+  const ghost = n > 1 ? nv.all.map(x => x.midi) : [];
+  drawKeyboard({ lo: song.range[0], hi: song.range[1], span: song.span, notes: v.all, ghost, heard: R.heard, held: R.held });
+  if (!$('theorySheet').hidden) renderTheory();
+}
+
+function redrawSongKeys() {
+  if (S.mode !== 'song' || !R.song) return;
+  const song = R.song, n = song.chords.length;
+  const v = song.voicings[R.idx];
+  const ghost = n > 1 ? song.voicings[(R.idx + 1) % n].all.map(x => x.midi) : [];
+  drawKeyboard({ lo: song.range[0], hi: song.range[1], span: song.span, notes: v.all, ghost, heard: R.heard, held: R.held });
+}
+
+// ---------------- listening ----------------
+let stateTimer = null;
+function flashState(text, cls = '') {
+  const e = $('listenState');
+  e.textContent = text;
+  e.className = cls;
+  clearTimeout(stateTimer);
+  if (R.listening) stateTimer = setTimeout(() => { if (R.listening) idleState(); }, 1800);
+}
+function idleState() {
+  const e = $('listenState');
+  e.className = '';
+  e.textContent = R.midi ? '🎹 MIDI keyboard — play the chord' : 'Listening — play the chord';
+}
+
+async function startListening() {
+  if (!R.song) { openSongSheet(); return; }
+  R.listening = true;
+  $('listenBtn').classList.add('on');
+  $('listenBar').hidden = false;
+  $('sens').value = S.sens;
+  R.matcher.sens = S.sens;
+  armTarget();
+  // Prefer a MIDI keyboard if one is plugged in
+  const midi = new MidiListener();
+  let haveMidi = false;
+  try { haveMidi = await midi.start(); } catch {}
+  if (haveMidi) {
+    R.midi = midi;
+    midi.onNoteOn = () => { R.midiArmed = true; };
+    midi.onChange = held => onMidi(held);
+    $('listenBtn').textContent = '🎹 Listening';
+    idleState();
+    return;
+  }
+  midi.stop();
+  try {
+    const l = new MicListener(audio());
+    l.onFrame = onMicFrame;
+    await l.start();
+    R.listener = l;
+    $('listenBtn').textContent = '🎤 Listening';
+    idleState();
+  } catch (e) {
+    stopListening();
+    $('listenBar').hidden = false;
+    const el2 = $('listenState');
+    el2.className = 'err';
+    el2.textContent = 'Microphone not available — allow mic access for this site, or use ‹ › / tap the keys.';
+  }
+}
+
+function stopListening() {
+  R.listening = false;
+  if (R.listener) R.listener.stop();
+  if (R.midi) R.midi.stop();
+  R.listener = null;
+  R.midi = null;
+  R.held = new Set();
+  R.heard = new Set();
+  $('listenBtn').classList.remove('on');
+  $('listenBtn').textContent = '🎤 Listen';
+  $('listenBar').hidden = true;
+  redrawSongKeys();
+}
+
+let lastHeardKey = '';
+function onMicFrame(chroma, levelDb, t) {
+  if (!R.listening || !R.song) return;
+  const r = R.matcher.push(chroma, levelDb, t);
+  $('meterFill').style.width = Math.max(0, Math.min(100, (levelDb + 70) * 1.8)) + '%';
+  const key = [...R.matcher.heard].sort().join(',');
+  if (key !== lastHeardKey) { lastHeardKey = key; R.heard = new Set(R.matcher.heard); redrawSongKeys(); }
+  if (r.matched) { flashState('✓ ' + R.song.chords[R.idx].symbol, 'ok'); goTo(R.idx + 1, { fromListen: true }); }
+}
+
+function onMidi(held) {
+  R.held = new Set(held);
+  if (!R.song) return;
+  const t = targetFor(R.idx);
+  const pcs = new Set([...held].map(m => mod(m)));
+  R.heard = new Set([...pcs].filter(pc => t.pcs.includes(pc)));
+  redrawSongKeys();
+  if (!R.midiArmed) return;
+  const allIn = t.required.every(pc => pcs.has(pc));
+  const noWrong = [...pcs].every(pc => t.pcs.includes(pc) || isChordTone(pc, R.song.chords[R.idx]));
+  if (allIn && noWrong) {
+    flashState('✓ ' + R.song.chords[R.idx].symbol, 'ok');
+    goTo(R.idx + 1, { fromListen: true });
+  }
+}
+function isChordTone(pc, ch) { return ch.tones.some(t => t.pc === pc); }
+
+// ---------------- song sheet ----------------
+const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+function openSongSheet() {
+  $('songSheet').hidden = false;
+  renderSongList();
+  updateWebLinks();
+  setTimeout(() => $('songSearch').focus(), 50);
+}
+
+function renderSongList() {
+  const q = norm($('songSearch').value.trim());
+  const list = $('songList');
+  list.textContent = '';
+  const match = s => !q || norm(s.title + ' ' + (s.artist || '')).includes(q);
+  const groups = [
+    ['My songs', S.mySongs.filter(match).map(s => ({ s, ref: { mine: s.id }, mine: true }))],
+    ['Songs', LIBRARY.map((s, i) => ({ s, ref: { lib: i } })).filter(x => x.s.artist !== 'Progression' && match(x.s))],
+    ['Progressions', LIBRARY.map((s, i) => ({ s, ref: { lib: i } })).filter(x => x.s.artist === 'Progression' && match(x.s))],
+  ];
+  let any = false;
+  for (const [name, items] of groups) {
+    if (!items.length) continue;
+    any = true;
+    const g = document.createElement('div');
+    g.className = 'grp';
+    g.textContent = name;
+    list.appendChild(g);
+    for (const { s, ref, mine } of items) {
+      const b = document.createElement('button');
+      b.className = 'it';
+      b.innerHTML = `<span class="t"></span><span class="a"></span>${mine ? '<span class="del" title="Delete">✕</span>' : ''}`;
+      b.querySelector('.t').textContent = s.title;
+      b.querySelector('.a').textContent = s.artist && s.artist !== 'Progression' ? s.artist : '';
+      b.onclick = e => {
+        if (e.target.classList.contains('del')) {
+          if (confirm(`Delete “${s.title}” from your songs?`)) {
+            S.mySongs = S.mySongs.filter(x => x.id !== s.id);
+            save();
+            renderSongList();
+          }
+          return;
+        }
+        loadSong(ref);
+        closeSheets();
+      };
+      list.appendChild(b);
+    }
+  }
+  if (!any) {
+    const d = document.createElement('div');
+    d.className = 'none';
+    d.textContent = `“${$('songSearch').value.trim()}” isn't in the built-in list. Use the links on the right to find its chords, then paste them.`;
+    list.appendChild(d);
+  }
+}
+
+function updateWebLinks() {
+  const q = $('songSearch').value.trim();
+  const box = $('webLinks');
+  box.textContent = '';
+  if (!q) { box.innerHTML = '<span class="hint">Type a song name on the left to search chord sites.</span>'; return; }
+  const enc = encodeURIComponent(q);
+  const links = [
+    ['Ultimate Guitar', `https://www.ultimate-guitar.com/search.php?search_type=title&value=${enc}`],
+    ['E-Chords', `https://www.e-chords.com/search-all/${enc}`],
+    ['Web search', `https://duckduckgo.com/?q=${encodeURIComponent(q + ' chords')}`],
+  ];
+  for (const [name, url] of links) {
+    const a = document.createElement('a');
+    a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    a.textContent = name + ' ↗';
+    box.appendChild(a);
+  }
+  if (!$('pasteTitle').value || $('pasteTitle').dataset.auto === '1') { $('pasteTitle').value = q; $('pasteTitle').dataset.auto = '1'; }
+}
+
+function updatePasteCount() {
+  const items = parseSheet($('pasteText').value);
+  $('pasteCount').textContent = $('pasteText').value.trim()
+    ? (items.length ? `${items.length} chords found: ${items.slice(0, 8).map(i => i.sym).join(' ')}${items.length > 8 ? '…' : ''}` : 'No chords found yet')
+    : '';
+}
+
+function savePasted() {
+  const text = $('pasteText').value;
+  const items = parseSheet(text);
+  if (!items.length) { $('pasteCount').textContent = 'No chords found — check the text'; return; }
+  const title = $('pasteTitle').value.trim() || 'My song';
+  const editing = $('pasteGo').dataset.edit;
+  let id;
+  if (editing) {
+    id = editing;
+    const s = S.mySongs.find(x => x.id === id);
+    if (s) { s.title = title; s.text = text; }
+  } else {
+    id = 's' + Date.now().toString(36);
+    S.mySongs.unshift({ id, title, artist: '', text });
+  }
+  save();
+  loadSong({ mine: id });
+  closeSheets();
+  $('pasteText').value = '';
+  $('pasteTitle').value = '';
+  delete $('pasteGo').dataset.edit;
+  $('pasteGo').textContent = 'Save & play';
+  updatePasteCount();
+}
+
+function closeSheets() {
+  $('songSheet').hidden = true;
+  $('theorySheet').hidden = true;
+}
+
+// ---------------- mode ----------------
+function setMode(m) {
+  S.mode = m;
+  save();
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.mode === m));
+  $('chordView').hidden = m !== 'chord';
+  $('songView').hidden = m !== 'song';
+  if (m === 'chord') { if (R.listening) stopListening(); renderChord(); }
+  else { if (!R.song && S.songRef) loadSong(S.songRef, { resetTranspose: false }); renderSong(); }
+}
+
+function updateRotateHint() {
+  const portrait = window.matchMedia('(orientation: portrait)').matches && window.innerWidth < 700;
+  $('rotateHint').hidden = !portrait || S.rotateDismissed;
+}
+
+// ---------------- wire up ----------------
+function init() {
+  document.querySelectorAll('.tab').forEach(t => (t.onclick = () => setMode(t.dataset.mode)));
+
+  const input = $('chordInput');
+  input.addEventListener('input', () => setChord(input.value));
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { if (setChord(input.value, { addRecent: true })) input.blur(); }
+  });
+  input.addEventListener('change', () => setChord(input.value, { addRecent: true }));
+  $('cAka').addEventListener('click', e => {
+    const a = e.target.dataset && e.target.dataset.aka;
+    if (a) { const plain = a.replace(/♭/g, 'b').replace(/♯/g, '#'); input.value = plain; setChord(plain, { addRecent: true }); }
+  });
+  $('hearBtn').onclick = () => R.chord && playMidis(voice(R.chord, S.inv, S.lh).all.map(x => x.midi));
+  $('lhBtn').onclick = () => {
+    S.lh = { auto: 'on', on: 'off', off: 'auto' }[S.lh];
+    save();
+    renderChord();
+  };
+  $('theoryBtn').onclick = () => { renderTheory(); $('theorySheet').hidden = false; };
+  document.querySelectorAll('[data-close]').forEach(b => (b.onclick = closeSheets));
+  document.querySelectorAll('.sheet').forEach(s => s.addEventListener('click', e => { if (e.target === s) closeSheets(); }));
+
+  // keyboard taps: chord mode plays, song mode advances
+  $('kb').addEventListener('click', e => {
+    if (S.mode === 'chord') { if (R.chord) playMidis(voice(R.chord, S.inv, S.lh).all.map(x => x.midi)); }
+    else if (R.song) goTo(R.idx + 1);
+    else openSongSheet();
+  });
+
+  // song controls
+  $('songPick').onclick = openSongSheet;
+  $('songSearch').addEventListener('input', () => { renderSongList(); updateWebLinks(); });
+  $('pasteText').addEventListener('input', updatePasteCount);
+  $('pasteTitle').addEventListener('input', () => { $('pasteTitle').dataset.auto = '0'; });
+  $('pasteGo').onclick = savePasted;
+  $('tUp').onclick = () => { if (R.song) { S.transpose = mod(S.transpose + 1 + 6) - 6; const i = R.idx; loadSong(S.songRef, { resetTranspose: false }); goTo(i); } };
+  $('tDown').onclick = () => { if (R.song) { S.transpose = mod(S.transpose - 1 + 6) - 6; const i = R.idx; loadSong(S.songRef, { resetTranspose: false }); goTo(i); } };
+  $('voiceBtn').onclick = () => { S.smooth = !S.smooth; save(); if (R.song) { const i = R.idx; loadSong(S.songRef, { resetTranspose: false }); goTo(i); } };
+  $('prevBtn').onclick = () => R.song && goTo(R.idx - 1);
+  $('nextBtn').onclick = () => R.song && goTo(R.idx + 1);
+  $('listenBtn').onclick = () => (R.listening ? stopListening() : startListening());
+  $('sens').addEventListener('input', e => { S.sens = +e.target.value; R.matcher.sens = S.sens; save(); });
+  $('sNext').onclick = () => R.song && goTo(R.idx + 1);
+  $('sSym').onclick = () => R.song && playMidis(R.song.voicings[R.idx].all.map(x => x.midi));
+  $('songTitle').parentElement.addEventListener('dblclick', () => {
+    const src = songSource(S.songRef);
+    if (src && S.songRef.mine) {
+      openSongSheet();
+      $('pasteTitle').value = src.title;
+      $('pasteText').value = src.text;
+      $('pasteGo').dataset.edit = S.songRef.mine;
+      $('pasteGo').textContent = 'Save changes';
+      updatePasteCount();
+    }
+  });
+
+  // page-turner pedals and keyboards send arrows / page keys / space
+  document.addEventListener('keydown', e => {
+    if (e.target.matches('input, textarea')) { if (e.key === 'Escape') { e.target.blur(); closeSheets(); } return; }
+    if (e.key === 'Escape') return closeSheets();
+    if (S.mode !== 'song' || !R.song) return;
+    if (['ArrowRight', 'PageDown', ' ', 'ArrowDown'].includes(e.key)) { e.preventDefault(); goTo(R.idx + 1); }
+    if (['ArrowLeft', 'PageUp', 'ArrowUp'].includes(e.key)) { e.preventDefault(); goTo(R.idx - 1); }
+  });
+
+  $('rotateX').onclick = () => { S.rotateDismissed = true; save(); updateRotateHint(); };
+  window.addEventListener('resize', updateRotateHint);
+  updateRotateHint();
+
+  // start
+  const hash0 = decodeURIComponent(location.hash.slice(1));
+  const hash = hash0 && hash0 !== S.chordText && parseChord(hash0) ? hash0 : ''; // a shared chord link
+  const startChord = hash || S.chordText;
+  input.value = startChord;
+  setChord(startChord, { keepInv: !hash });
+  if (!S.songRef || !songSource(S.songRef)) S.songRef = { lib: LIBRARY.findIndex(x => x.title.startsWith('Pop progression')) };
+  loadSong(S.songRef, { resetTranspose: false });
+  setMode(hash ? 'chord' : S.mode);
+
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+init();
