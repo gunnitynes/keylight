@@ -2,7 +2,7 @@ import {
   parseChord, voice, inversionCount, inversionLabel, alsoKnownAs, buildDescription, usesBass,
   smoothInversion, estimateKey, keyName, keyUsesFlats, transposeSymbol, romanNumeral, mod,
 } from './chords.js';
-import { LIBRARY, parseSheet } from './songs.js';
+import { LIBRARY, parseSheet, parseSong } from './songs.js';
 import { ChordMatcher, MicListener, MidiListener } from './listen.js';
 
 const $ = id => document.getElementById(id);
@@ -278,7 +278,8 @@ function loadSong(ref, { resetTranspose = true } = {}) {
   S.songRef = ref;
   if (resetTranspose) S.transpose = ref.mine != null ? (src.transpose || 0) : 0;
   if (ref.mine != null) { src.transpose = S.transpose; src.opened = Date.now(); }
-  const items0 = parseSheet(src.text);
+  const parsed = parseSong(src.text);
+  const items0 = parsed.items;
   if (!items0.length) return false;
   const orig = items0.map(it => parseChord(it.sym)).filter(Boolean);
   const k0 = estimateKey(orig);
@@ -296,9 +297,11 @@ function loadSong(ref, { resetTranspose = true } = {}) {
   }
   const withBass = voicings.some(v => v.bass);
   const allM = voicings.flatMap(v => v.all.map(n => n.midi));
-  R.song = { title: src.title, artist: src.artist, items, chords, voicings, key: k1, range: rangeFor(withBass), span: [Math.min(...allM), Math.max(...allM)] };
+  R.song = { title: src.title, artist: src.artist, items, lines: parsed.lines, chords, voicings, key: k1, range: rangeFor(withBass), span: [Math.min(...allM), Math.max(...allM)] };
   R.idx = 0;
   save();
+  R.laneScrolled = false;
+  buildLane();
   renderSong();
   return true;
 }
@@ -333,8 +336,6 @@ function goTo(i, { fromListen = false } = {}) {
 
 function renderSong() {
   const song = R.song;
-  const strip = $('strip');
-  strip.textContent = '';
   if (!song) {
     $('songTitle').textContent = 'Choose a song';
     $('keyName').textContent = '—';
@@ -343,7 +344,7 @@ function renderSong() {
     $('sRoman').textContent = '';
     $('sSub').textContent = 'Pick a song or progression, or paste chords from anywhere.';
     $('sNext').textContent = '—';
-    strip.innerHTML = '<span class="empty">No song loaded</span>';
+    $('lane').innerHTML = '<div class="empty">No song loaded — tap the song name to choose one.</div>';
     drawKeyboard({ lo: 52, hi: 76 });
     return;
   }
@@ -356,21 +357,7 @@ function renderSong() {
   $('tAmt').textContent = S.transpose ? (S.transpose > 0 ? '+' : '') + S.transpose + ' st' : 'original';
   $('voiceBtn').textContent = S.smooth ? 'Smooth' : 'Root pos.';
   const n = song.chords.length;
-  song.items.forEach((it, i) => {
-    if (it.section) {
-      const s = document.createElement('span');
-      s.className = 'sec';
-      s.textContent = it.section;
-      strip.appendChild(s);
-    }
-    const b = document.createElement('button');
-    b.className = 'sc' + (i === R.idx ? ' cur' : i < R.idx ? ' done' : '') + (i === (R.idx + 1) % n && n > 1 ? ' nx' : '');
-    b.textContent = song.chords[i].symbol;
-    b.onclick = () => goTo(i);
-    strip.appendChild(b);
-  });
-  const cur = strip.querySelector('.cur');
-  if (cur) strip.scrollLeft = cur.offsetLeft - strip.clientWidth * 0.3;
+  updateLane();
 
   const ch = song.chords[R.idx];
   const v = song.voicings[R.idx];
@@ -384,6 +371,75 @@ function renderSong() {
   const ghost = n > 1 ? nv.all.map(x => x.midi) : [];
   drawKeyboard({ lo: song.range[0], hi: song.range[1], span: song.span, notes: v.all, ghost, heard: R.heard, held: R.held });
   if (!$('theorySheet').hidden) renderTheory();
+}
+
+// ---------- lead sheet lane: the song as chords over lyrics ----------
+function buildLane() {
+  const lane = $('lane');
+  lane.textContent = '';
+  const song = R.song;
+  song.lineOf = [];
+  song.segEls = [];
+  song.lineEls = song.lines.map((ln, li) => {
+    const d = document.createElement('div');
+    const chordsOnly = ln.segs.every(g => g.ci !== null && !g.text.trim());
+    const lyricOnly = ln.segs.every(g => g.ci === null);
+    d.className = 'ln' + (chordsOnly ? ' bars' : '') + (lyricOnly ? ' lyric' : '');
+    if (ln.section) {
+      const s = document.createElement('div');
+      s.className = 'lsec';
+      s.textContent = ln.section;
+      d.appendChild(s);
+    }
+    const row = document.createElement('div');
+    row.className = 'lrow';
+    for (const g of ln.segs) {
+      const sg = document.createElement('span');
+      sg.className = 'sg';
+      const c = document.createElement('span');
+      c.className = 'c';
+      const l = document.createElement('span');
+      l.className = 'l';
+      l.textContent = g.text;
+      if (g.ci !== null) {
+        c.textContent = song.chords[g.ci].symbol;
+        c.onclick = e => { e.stopPropagation(); goTo(g.ci); };
+        song.lineOf[g.ci] = li;
+        song.segEls[g.ci] = sg;
+      } else { c.innerHTML = '&nbsp;'; c.classList.add('none'); }
+      sg.append(c, l);
+      row.appendChild(sg);
+    }
+    d.appendChild(row);
+    lane.appendChild(d);
+    return d;
+  });
+}
+
+function updateLane() {
+  const song = R.song;
+  if (!song || !song.segEls) return;
+  const n = song.chords.length;
+  song.segEls.forEach((el, i) => {
+    if (!el) return;
+    el.classList.toggle('past', i < R.idx);
+    el.classList.toggle('now', i === R.idx);
+    el.classList.toggle('nx', n > 1 && i === (R.idx + 1) % n && i !== R.idx);
+  });
+  const cl = song.lineOf[R.idx];
+  song.lineEls.forEach((el, li) => {
+    el.classList.toggle('cur', li === cl);
+    el.classList.toggle('ahead1', li === cl + 1);
+    el.classList.toggle('ahead2', li === cl + 2);
+  });
+  const lane = $('lane');
+  const curEl = song.lineEls[cl];
+  if (curEl) {
+    // keep the line before visible as a thin peek, current line near the top
+    const top = Math.max(0, curEl.offsetTop - lane.clientHeight * 0.12);
+    if (Math.abs(lane.scrollTop - top) > 2) lane.scrollTo({ top, behavior: R.laneScrolled ? 'smooth' : 'auto' });
+    R.laneScrolled = true;
+  }
 }
 
 function redrawSongKeys() {
@@ -733,6 +789,7 @@ function setMode(m) {
   save();
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.mode === m));
   $('chordView').hidden = m !== 'chord';
+  document.body.classList.toggle('songmode', m === 'song');
   $('songView').hidden = m !== 'song';
   if (m === 'chord') { if (R.listening) stopListening(); renderChord(); }
   else { if (!R.song && S.songRef) loadSong(S.songRef, { resetTranspose: false }); renderSong(); }

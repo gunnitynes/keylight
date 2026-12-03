@@ -65,18 +65,17 @@
       <button id="voiceBtn" class="btn" title="How chords are voiced">Smooth</button>
       <button id="listenBtn" class="btn listen" title="Listen and follow">🎤 Listen</button>
     </div>
-    <div id="strip" class="strip"></div>
-    <div class="row songnow">
-      <button id="prevBtn" class="btn nav" title="Previous chord">‹</button>
-      <div class="now">
+    <div class="songmain">
+      <div class="nowcol">
         <div class="nowsym"><span id="sSym">—</span><span id="sRoman" class="roman"></span></div>
         <div class="nowsub" id="sSub"></div>
+        <div class="nowfoot">
+          <button id="prevBtn" class="btn nav" title="Previous chord">‹</button>
+          <div class="next"><span class="nextlbl">NEXT</span><span class="nextsym" id="sNext">—</span></div>
+          <button id="nextBtn" class="btn nav" title="Next chord">›</button>
+        </div>
       </div>
-      <div class="next">
-        <div class="nextlbl">NEXT</div>
-        <div class="nextsym" id="sNext">—</div>
-      </div>
-      <button id="nextBtn" class="btn nav" title="Next chord">›</button>
+      <div id="lane" class="lane" aria-label="Chords and lyrics"></div>
     </div>
     <div id="listenBar" class="listenbar" hidden>
       <span id="listenState">Listening…</span>
