@@ -18,11 +18,13 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<!-- ============ HOME: chord lookup + song picker ============ -->
+<div id="home" class="screen">
 <header class="bar">
   <div class="brand">KEYLIGHT</div>
   <nav class="tabs" role="tablist">
     <button class="tab" data-mode="chord" role="tab">Chord</button>
-    <button class="tab" data-mode="song" role="tab">Song</button>
+    <button class="tab" data-mode="songs" role="tab">Songs</button>
   </nav>
   <div class="bar-right">
     <button id="theoryBtn" class="ghost-btn" title="Chord theory">Theory</button>
@@ -50,71 +52,27 @@
         </div>
       </div>
     </div>
-  </section>
-
-  <!-- SONG ASSISTANT -->
-  <section id="songView" class="view" hidden>
-    <div class="row songbar">
-      <button id="songPick" class="btn songtitle"><span id="songTitle">Choose a song</span> <span class="caret">▾</span></button>
-      <button id="bookBtn" class="btn sq star" title="Add to songbook" aria-label="Add to songbook">☆</button>
-      <div class="transpose">
-        <button id="tDown" class="btn sq" title="Transpose down">−</button>
-        <div class="keylabel"><span id="keyName">—</span><small id="tAmt"></small></div>
-        <button id="tUp" class="btn sq" title="Transpose up">+</button>
-      </div>
-      <button id="voiceBtn" class="btn" title="How chords are voiced">Smooth</button>
-      <button id="listenBtn" class="btn listen" title="Listen and follow">🎤 Listen</button>
+    <div id="rotateHint" class="rotate" hidden>
+      <span>↻ Turn your phone sideways for a bigger keyboard</span>
+      <button id="rotateX" aria-label="Dismiss">✕</button>
     </div>
-    <div class="songmain">
-      <div class="nowcol">
-        <div class="nowsym"><span id="sSym">—</span><span id="sRoman" class="roman"></span></div>
-        <div class="nowsub" id="sSub"></div>
-        <div class="nowfoot">
-          <button id="prevBtn" class="btn nav" title="Previous chord">‹</button>
-          <div class="next"><span class="nextlbl">NEXT</span><span class="nextsym" id="sNext">—</span></div>
-          <button id="nextBtn" class="btn nav" title="Next chord">›</button>
-        </div>
-      </div>
-      <div id="lane" class="lane" aria-label="Chords and lyrics"></div>
-    </div>
-    <div id="listenBar" class="listenbar" hidden>
-      <span id="listenState">Listening…</span>
-      <span class="meter"><i id="meterFill"></i></span>
-      <label class="sens">Easy <input id="sens" type="range" min="0" max="1" step="0.05"> </label>
+    <div id="kbWrap" class="kbwrap">
+      <svg id="kb" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Piano keyboard"></svg>
     </div>
   </section>
 
-  <div id="rotateHint" class="rotate" hidden>
-    <span>↻ Turn your phone sideways for a bigger keyboard</span>
-    <button id="rotateX" aria-label="Dismiss">✕</button>
-  </div>
-
-  <div id="kbWrap" class="kbwrap">
-    <svg id="kb" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Piano keyboard"></svg>
-  </div>
-</main>
-
-<!-- Theory sheet -->
-<div id="theorySheet" class="sheet" hidden>
-  <div class="sheet-card">
-    <button class="sheet-x" data-close>✕</button>
-    <div id="theoryBody"></div>
-  </div>
-</div>
-
-<!-- Song library / paste sheet -->
-<div id="songSheet" class="sheet" hidden>
-  <div class="sheet-card wide">
-    <button class="sheet-x" data-close>✕</button>
-    <div class="sheet-cols">
+  <!-- SONG PICKER -->
+  <section id="songsView" class="view songsview" hidden>
+    <div id="installTip" class="installtip" hidden></div>
+    <button id="resumeBtn" class="resume" hidden></button>
+    <div class="pickcols">
       <div class="col">
-        <h3>SONGBOOK &amp; SONGS</h3>
         <input id="songSearch" type="search" placeholder="Search songs and progressions" autocomplete="off">
         <div id="songList" class="songlist"></div>
       </div>
       <div class="col">
-        <h3>PASTE CHORDS</h3>
-        <p class="hint">Copy chords from any song page and paste them here. Lyrics and section names are sorted out automatically.</p>
+        <h3>ADD A SONG</h3>
+        <p class="hint">Find the chords on a chord site, copy them (lyrics too) and paste them here. Section names and lyrics are lined up automatically.</p>
         <div id="webLinks" class="weblinks"></div>
         <input id="pasteTitle" type="text" placeholder="Song title" autocomplete="off">
         <textarea id="pasteText" rows="6" placeholder="[Verse]&#10;Am        F&#10;  lyrics are fine…&#10;C         G"></textarea>
@@ -124,6 +82,74 @@
         </div>
       </div>
     </div>
+  </section>
+</main>
+</div>
+
+<!-- ============ PLAY: the song on the music stand ============ -->
+<div id="play" class="screen" hidden>
+  <div class="pbar">
+    <button id="backBtn" class="pb" title="Back to songs" aria-label="Back to songs">‹</button>
+    <div class="ptitle"><span id="songTitle">—</span></div>
+    <div class="transpose">
+      <button id="tDown" class="pb" title="Transpose down" aria-label="Transpose down">−</button>
+      <div class="keylabel"><span id="keyName">—</span><small id="tAmt"></small></div>
+      <button id="tUp" class="pb" title="Transpose up" aria-label="Transpose up">+</button>
+    </div>
+    <button id="listenBtn" class="pb listen" title="Listen and follow">🎤</button>
+    <button id="performBtn" class="pb" title="Perform mode — hide the controls" aria-label="Perform mode">⤢</button>
+    <button id="menuBtn" class="pb" title="More" aria-label="More options">⋯</button>
+  </div>
+  <div id="pmap" class="pmap"></div>
+  <div class="pmain">
+    <div class="nowcol">
+      <button id="prevBtn" class="pnav" title="Previous chord" aria-label="Previous chord">‹</button>
+      <div class="nowbox">
+        <div class="nowlbl">NOW <span id="sRoman" class="roman"></span></div>
+        <div id="sSym" class="nowsym">—</div>
+        <div class="nowsub" id="sSub"></div>
+      </div>
+      <div class="nextbox">
+        <div class="nowlbl">NEXT</div>
+        <div id="sNext" class="nextsym">—</div>
+        <div class="nowlbl then">THEN <span id="sThen"></span></div>
+      </div>
+      <button id="nextBtn" class="pnav" title="Next chord" aria-label="Next chord">›</button>
+    </div>
+    <div id="lane" class="lane" aria-label="Chords and lyrics"></div>
+  </div>
+  <div id="listenBar" class="listenbar" hidden>
+    <span id="listenState">Listening…</span>
+    <span class="meter"><i id="meterFill"></i></span>
+    <label class="sens">Easy <input id="sens" type="range" min="0" max="1" step="0.05"></label>
+  </div>
+  <div id="pkbWrap" class="kbwrap pkb">
+    <svg id="pkb" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Piano keyboard"></svg>
+  </div>
+  <button id="unperform" class="floatbtn" title="Show controls" aria-label="Show controls" hidden>⋯</button>
+</div>
+
+<!-- Theory sheet -->
+<div id="theorySheet" class="sheet" hidden>
+  <div class="sheet-card">
+    <button class="sheet-x" data-close>✕</button>
+    <div id="theoryBody"></div>
+  </div>
+</div>
+
+<!-- Play options -->
+<div id="menuSheet" class="sheet" hidden>
+  <div class="sheet-card menu">
+    <button class="sheet-x" data-close>✕</button>
+    <h3>SONG</h3>
+    <div class="mrow"><button id="bookBtn" class="btn">☆ Add to songbook</button><button id="editBtn" class="btn">✎ Edit chords</button><button id="theoryBtn2" class="btn">Theory of this chord</button></div>
+    <h3>CHORDS ON THE KEYBOARD</h3>
+    <div class="mrow seg2" id="voiceSeg"><button data-v="smooth">Smooth — least hand movement</button><button data-v="root">Root position</button></div>
+    <h3>KEYBOARD SIZE</h3>
+    <div class="mrow seg2" id="kbSeg"><button data-k="off">Hidden</button><button data-k="s">Small</button><button data-k="m">Medium</button><button data-k="l">Large</button></div>
+    <h3>TEXT SIZE</h3>
+    <div class="mrow seg2" id="txtSeg"><button data-t="s">A−</button><button data-t="m">A</button><button data-t="l">A+</button><button data-t="xl">A++</button></div>
+    <div id="installHelp" class="hint installhelp"></div>
   </div>
 </div>
 

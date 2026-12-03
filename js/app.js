@@ -21,7 +21,12 @@ const S = Object.assign({
   smooth: true,
   sens: 0.5,
   rotateDismissed: false,
+  kbSize: 'm',
+  txt: 'm',
+  perform: false,
+  installDismissed: false,
 }, load());
+if (S.mode === 'song') S.mode = 'songs';
 const R = {               // runtime (not saved)
   chord: null,
   song: null,             // { title, artist, items:[{sym, section}], chords:[parsed], voicings, key, range }
@@ -37,8 +42,8 @@ const R = {               // runtime (not saved)
 
 function load() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
 function save() {
-  const { mode, chordText, inv, lh, recent, mySongs, songRef, transpose, smooth, sens, rotateDismissed } = S;
-  try { localStorage.setItem(STORE, JSON.stringify({ mode, chordText, inv, lh, recent, mySongs, songRef, transpose, smooth, sens, rotateDismissed })); } catch {}
+  const { mode, chordText, inv, lh, recent, mySongs, songRef, transpose, smooth, sens, rotateDismissed, kbSize, txt, perform, installDismissed } = S;
+  try { localStorage.setItem(STORE, JSON.stringify({ mode, chordText, inv, lh, recent, mySongs, songRef, transpose, smooth, sens, rotateDismissed, kbSize, txt, perform, installDismissed })); } catch {}
 }
 
 // ---------------- audio ----------------
@@ -93,11 +98,12 @@ function el(tag, attrs, parent) {
 
 // notes: [{midi, hand, name, label}], ghost: [midi], heard: Set(pc), held: Set(midi)
 // span: [lowest, highest] midi that must stay visible (whole song in song mode)
-let lastKb = null;
+const lastKb = {};
 function drawKeyboard(opts) {
-  lastKb = opts;
+  const id = opts.svg || 'kb';
+  lastKb[id] = opts;
   let { lo, hi, notes = [], ghost = [], heard = new Set(), held = new Set(), span } = opts;
-  const svg = $('kb');
+  const svg = $(id);
   const box = svg.getBoundingClientRect();
   const bw = box.width || 800, bh = box.height || 160;
   // On narrow screens show only the keys that matter
@@ -110,6 +116,17 @@ function drawKeyboard(opts) {
       const whitesIn = () => { let c = 0; for (let m = a; m <= z; m++) if (isWhite(m)) c++; return c; };
       while (whitesIn() < 10) { z++; while (!isWhite(z)) z++; if (whitesIn() < 10) { a--; while (!isWhite(a)) a--; } }
       lo = Math.max(lo - 12, a); hi = Math.min(hi + 12, z);
+    }
+  }
+  // A wide, short strip: add keys either side so it fills the width instead of floating in the middle
+  {
+    const countW = () => { let c = 0; for (let m = lo; m <= hi; m++) if (isWhite(m)) c++; return c; };
+    const want = Math.min(36, Math.floor((bw / bh) * 80 / KW));
+    let side = 0;
+    while (countW() < want && (lo > 21 || hi < 108)) {
+      if (side++ % 2 && lo > 21) { lo--; while (!isWhite(lo)) lo--; }
+      else if (hi < 108) { hi++; while (!isWhite(hi)) hi++; }
+      else { lo--; while (!isWhite(lo)) lo--; }
     }
   }
   svg.textContent = '';
@@ -156,7 +173,8 @@ function drawKeyboard(opts) {
     if (held.has(m)) el('rect', { x: x + 1.5, y: 1, width: w - 3, height: h - 2.5, rx: 2, class: 'held' }, g);
   }
 }
-window.addEventListener('resize', () => { if (lastKb) requestAnimationFrame(() => drawKeyboard(lastKb)); });
+function redrawKeyboards() { for (const k in lastKb) drawKeyboard(lastKb[k]); }
+window.addEventListener('resize', () => requestAnimationFrame(() => { redrawKeyboards(); if (S.mode === 'play') updateLane(); }));
 
 function rangeFor(withBass) { return withBass ? [40, 76] : [52, 76]; }
 
@@ -212,7 +230,7 @@ function renderChord() {
     recent.appendChild(b);
   }
   const [lo, hi] = rangeFor(!!v.bass);
-  drawKeyboard({ lo, hi, notes: v.all });
+  drawKeyboard({ svg: 'kb', lo, hi, notes: v.all });
   if (!$('theorySheet').hidden) renderTheory();
   history.replaceState(null, '', '#' + encodeURIComponent(ch.input));
 }
@@ -223,7 +241,7 @@ function shortInv(main) {
 
 // ---------------- theory ----------------
 function currentForTheory() {
-  if (S.mode === 'song' && R.song && R.song.chords.length) {
+  if (S.mode === 'play' && R.song && R.song.chords.length) {
     const i = R.idx;
     return { ch: R.song.chords[i], v: R.song.voicings[i], key: R.song.key };
   }
@@ -243,7 +261,7 @@ function renderTheory() {
   const semis = ch.tones.map(t => mod(t.semis) + (t.semis >= 12 ? 12 : 0)).join(', ');
   const aka = alsoKnownAs(ch);
   const omitted = ch.tones.filter(t => !v.all.some(n => mod(n.midi) === t.pc));
-  const lab = inversionLabel(ch, S.mode === 'song' ? 'auto' : S.lh, v.inv);
+  const lab = inversionLabel(ch, S.mode === 'play' ? 'auto' : S.lh, v.inv);
   let html = `<div class="th-sym">${ch.symbol}</div><div class="th-long">${ch.longName}</div>`;
   html += `<div class="th-sec"><h4>Notes</h4><div class="th-notes">${bassNote}${notes}</div></div>`;
   html += `<div class="th-sec"><h4>How it is built</h4><p class="th-p">${buildDescription(ch)}</p>
@@ -345,17 +363,13 @@ function renderSong() {
     $('sSub').textContent = 'Pick a song or progression, or paste chords from anywhere.';
     $('sNext').textContent = '—';
     $('lane').innerHTML = '<div class="empty">No song loaded — tap the song name to choose one.</div>';
-    drawKeyboard({ lo: 52, hi: 76 });
+    drawKeyboard({ svg: 'pkb', lo: 52, hi: 76 });
     return;
   }
   $('songTitle').textContent = song.title;
-  const inBook = S.songRef && S.songRef.mine != null;
-  $('bookBtn').textContent = inBook ? '★' : '☆';
-  $('bookBtn').classList.toggle('on', inBook);
-  $('bookBtn').title = inBook ? 'In your songbook (tap to remove)' : 'Add to songbook';
+  updateMenu();
   $('keyName').textContent = keyName(song.key);
   $('tAmt').textContent = S.transpose ? (S.transpose > 0 ? '+' : '') + S.transpose + ' st' : 'original';
-  $('voiceBtn').textContent = S.smooth ? 'Smooth' : 'Root pos.';
   const n = song.chords.length;
   updateLane();
 
@@ -368,8 +382,9 @@ function renderSong() {
   const lab = inversionLabel(ch, 'auto', v.inv);
   $('sSub').textContent = `${ch.longName} · ${lab.main.toLowerCase()} · ${R.idx + 1}/${n}`;
   $('sNext').textContent = n > 1 ? nx.symbol : '—';
+  $('sThen').textContent = n > 2 ? song.chords[(R.idx + 2) % n].symbol : '';
   const ghost = n > 1 ? nv.all.map(x => x.midi) : [];
-  drawKeyboard({ lo: song.range[0], hi: song.range[1], span: song.span, notes: v.all, ghost, heard: R.heard, held: R.held });
+  drawKeyboard({ svg: 'pkb', lo: song.range[0], hi: song.range[1], span: song.span, notes: v.all, ghost, heard: R.heard, held: R.held });
   if (!$('theorySheet').hidden) renderTheory();
 }
 
@@ -414,6 +429,51 @@ function buildLane() {
     lane.appendChild(d);
     return d;
   });
+  buildMap();
+}
+
+// Overview of the whole song: one block per section (or per line when there are none)
+function buildMap() {
+  const song = R.song, map = $('pmap');
+  map.textContent = '';
+  const blocks = [];
+  const useSections = song.lines.filter(l => l.section).length >= 2;
+  song.lines.forEach(ln => {
+    const cis = ln.segs.filter(g => g.ci !== null).map(g => g.ci);
+    if (!cis.length) return;
+    const start = !blocks.length || (useSections ? !!ln.section : true);
+    if (start) blocks.push({ name: useSections ? (ln.section || '') : '', from: cis[0], to: cis[cis.length - 1] });
+    else blocks[blocks.length - 1].to = cis[cis.length - 1];
+  });
+  // too many little lines: merge neighbours so the bar stays readable
+  while (blocks.length > 14) {
+    for (let i = 0; i < blocks.length - 1; i++) { blocks[i].to = blocks[i + 1].to; blocks.splice(i + 1, 1); }
+  }
+  song.blocks = blocks;
+  song.blockEls = blocks.map(b => {
+    const el = document.createElement('button');
+    el.className = 'blk';
+    el.style.flexGrow = b.to - b.from + 1;
+    el.innerHTML = '<i></i><span></span>';
+    el.querySelector('span').textContent = b.name || song.chords[b.from].symbol;
+    el.title = (b.name ? b.name + ' — ' : '') + 'jump here';
+    el.onclick = () => goTo(b.from);
+    map.appendChild(el);
+    return el;
+  });
+  map.hidden = blocks.length < 2;
+}
+
+function updateMap() {
+  const song = R.song;
+  if (!song || !song.blockEls) return;
+  song.blocks.forEach((b, i) => {
+    const el = song.blockEls[i];
+    const cur = R.idx >= b.from && R.idx <= b.to;
+    el.classList.toggle('cur', cur);
+    el.classList.toggle('done', R.idx > b.to);
+    el.querySelector('i').style.width = cur ? ((R.idx - b.from + 1) / (b.to - b.from + 1) * 100) + '%' : '';
+  });
 }
 
 function updateLane() {
@@ -426,6 +486,7 @@ function updateLane() {
     el.classList.toggle('now', i === R.idx);
     el.classList.toggle('nx', n > 1 && i === (R.idx + 1) % n && i !== R.idx);
   });
+  updateMap();
   const cl = song.lineOf[R.idx];
   song.lineEls.forEach((el, li) => {
     el.classList.toggle('cur', li === cl);
@@ -443,11 +504,11 @@ function updateLane() {
 }
 
 function redrawSongKeys() {
-  if (S.mode !== 'song' || !R.song) return;
+  if (S.mode !== 'play' || !R.song) return;
   const song = R.song, n = song.chords.length;
   const v = song.voicings[R.idx];
   const ghost = n > 1 ? song.voicings[(R.idx + 1) % n].all.map(x => x.midi) : [];
-  drawKeyboard({ lo: song.range[0], hi: song.range[1], span: song.span, notes: v.all, ghost, heard: R.heard, held: R.held });
+  drawKeyboard({ svg: 'pkb', lo: song.range[0], hi: song.range[1], span: song.span, notes: v.all, ghost, heard: R.heard, held: R.held });
 }
 
 // ---------------- listening ----------------
@@ -466,7 +527,7 @@ function idleState() {
 }
 
 async function startListening() {
-  if (!R.song) { openSongSheet(); return; }
+  if (!R.song) { setMode('songs'); return; }
   R.listening = true;
   $('listenBtn').classList.add('on');
   $('listenBar').hidden = false;
@@ -481,7 +542,7 @@ async function startListening() {
     R.midi = midi;
     midi.onNoteOn = () => { R.midiArmed = true; };
     midi.onChange = held => onMidi(held);
-    $('listenBtn').textContent = '🎹 Listening';
+    $('listenBtn').textContent = '🎹';
     idleState();
     return;
   }
@@ -491,7 +552,7 @@ async function startListening() {
     l.onFrame = onMicFrame;
     await l.start();
     R.listener = l;
-    $('listenBtn').textContent = '🎤 Listening';
+    $('listenBtn').textContent = '🎤';
     idleState();
   } catch (e) {
     stopListening();
@@ -511,7 +572,7 @@ function stopListening() {
   R.held = new Set();
   R.heard = new Set();
   $('listenBtn').classList.remove('on');
-  $('listenBtn').textContent = '🎤 Listen';
+  $('listenBtn').textContent = '🎤';
   $('listenBar').hidden = true;
   redrawSongKeys();
 }
@@ -546,11 +607,24 @@ function isChordTone(pc, ch) { return ch.tones.some(t => t.pc === pc); }
 // ---------------- song sheet ----------------
 const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
-function openSongSheet() {
-  $('songSheet').hidden = false;
+function openSongSheet() { setMode('songs'); }
+
+function renderSongsScreen() {
   renderSongList();
   updateWebLinks();
-  setTimeout(() => $('songSearch').focus(), 50);
+  const r = $('resumeBtn');
+  if (R.song) {
+    r.hidden = false;
+    r.innerHTML = `▶ <b></b><span></span>`;
+    r.querySelector('b').textContent = 'Continue: ' + R.song.title;
+    r.querySelector('span').textContent = `chord ${R.idx + 1} of ${R.song.chords.length}`;
+  } else r.hidden = true;
+  const tip = installText();
+  $('installTip').hidden = !tip || S.installDismissed;
+  if (tip) {
+    $('installTip').innerHTML = `<span>${tip}</span><button aria-label="Dismiss">✕</button>`;
+    $('installTip').querySelector('button').onclick = () => { S.installDismissed = true; save(); $('installTip').hidden = true; };
+  }
 }
 
 function renderSongList() {
@@ -604,7 +678,7 @@ function renderSongList() {
         if (e.target.classList.contains('ed')) { editBookSong(s.id); return; }
         loadSong(saved ? { mine: saved.id } : ref);
         save();
-        closeSheets();
+        setMode('play');
       };
       list.appendChild(b);
     }
@@ -662,7 +736,7 @@ function savePasted() {
   }
   save();
   loadSong({ mine: id });
-  closeSheets();
+  setMode('play');
   $('pasteText').value = '';
   $('pasteTitle').value = '';
   delete $('pasteGo').dataset.edit;
@@ -720,14 +794,16 @@ function removeFromBook(id, ask) {
     S.songRef = li >= 0 ? { lib: li } : null; // the song stays on screen
   }
   save();
-  if (S.mode === 'song' && R.song) renderSong();
+  if (S.mode === 'play' && R.song) renderSong();
   toast('Removed from your songbook');
 }
 
 function editBookSong(id) {
   const s = S.mySongs.find(x => x.id === id);
   if (!s) return;
-  openSongSheet();
+  closeSheets();
+  setMode('songs');
+  $('pasteTitle').scrollIntoView({ block: 'center' });
   $('pasteTitle').value = s.title;
   $('pasteTitle').dataset.auto = '0';
   $('pasteText').value = s.text;
@@ -779,20 +855,86 @@ async function importBook(file) {
 }
 
 function closeSheets() {
-  $('songSheet').hidden = true;
+  $('menuSheet').hidden = true;
   $('theorySheet').hidden = true;
 }
 
 // ---------------- mode ----------------
 function setMode(m) {
+  const was = S.mode;
   S.mode = m;
   save();
+  const play = m === 'play';
+  $('home').hidden = play;
+  $('play').hidden = !play;
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.mode === m));
   $('chordView').hidden = m !== 'chord';
-  document.body.classList.toggle('songmode', m === 'song');
-  $('songView').hidden = m !== 'song';
-  if (m === 'chord') { if (R.listening) stopListening(); renderChord(); }
-  else { if (!R.song && S.songRef) loadSong(S.songRef, { resetTranspose: false }); renderSong(); }
+  $('songsView').hidden = m !== 'songs';
+  $('theoryBtn').hidden = m !== 'chord';
+  document.body.classList.toggle('perform', play && S.perform);
+  $('unperform').hidden = !(play && S.perform);
+  if (!play) {
+    if (R.listening) stopListening();
+    releaseWake();
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  }
+  if (m === 'chord') renderChord();
+  else if (m === 'songs') renderSongsScreen();
+  else {
+    if (!R.song && S.songRef) loadSong(S.songRef, { resetTranspose: false });
+    if (!R.song) { setMode('songs'); return; }
+    keepAwake();
+    renderSong();
+    // sizes are only known once the screen is visible
+    requestAnimationFrame(() => { R.laneScrolled = false; renderSong(); });
+  }
+  if (was === 'play' && m !== 'play') window.scrollTo(0, 0);
+}
+
+// ---------- play screen helpers ----------
+let wake = null;
+async function keepAwake() {
+  try { if ('wakeLock' in navigator && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => (wake = null)); } } catch {}
+}
+function releaseWake() { try { wake && wake.release(); } catch {} wake = null; }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.mode === 'play') keepAwake(); });
+
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function installText() {
+  if (isStandalone()) return '';
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  if (ios && /CriOS/.test(ua)) return '<b>Full screen on the music stand:</b> tap the Share button <b>⬆</b> in Chrome’s address bar, scroll down and choose <b>Add to Home Screen</b>. Open Keylight from its icon — no address bar.';
+  if (ios) return '<b>Full screen on the music stand:</b> tap <b>Share ⬆</b> (in the ⋯ menu on newer iOS), then <b>Add to Home Screen</b>. Open Keylight from its icon — no address bar.';
+  if (/Android/.test(ua)) return '<b>Full screen on the music stand:</b> open the browser menu ⋮ and choose <b>Add to Home screen</b> or <b>Install app</b>.';
+  return '';
+}
+
+function setPerform(on) {
+  S.perform = on;
+  save();
+  document.body.classList.toggle('perform', on && S.mode === 'play');
+  $('unperform').hidden = !(on && S.mode === 'play');
+  // Android & desktop can go truly full screen; iPhone needs the home-screen icon
+  const el = document.documentElement;
+  if (on && el.requestFullscreen && !isStandalone() && !/iPhone|iPad/.test(navigator.userAgent)) el.requestFullscreen().catch(() => {});
+  if (!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  requestAnimationFrame(() => { redrawKeyboards(); updateLane(); });
+}
+
+function applyLook() {
+  document.body.dataset.kb = S.kbSize;
+  document.body.dataset.txt = S.txt;
+}
+
+function updateMenu() {
+  const inBook = S.songRef && S.songRef.mine != null;
+  $('bookBtn').textContent = inBook ? '★ In songbook — remove' : '☆ Add to songbook';
+  $('editBtn').hidden = !inBook;
+  document.querySelectorAll('#voiceSeg button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'smooth') === S.smooth));
+  document.querySelectorAll('#kbSeg button').forEach(b => b.classList.toggle('on', b.dataset.k === S.kbSize));
+  document.querySelectorAll('#txtSeg button').forEach(b => b.classList.toggle('on', b.dataset.t === S.txt));
+  $('installHelp').innerHTML = installText();
 }
 
 function updateRotateHint() {
@@ -825,14 +967,25 @@ function init() {
   document.querySelectorAll('.sheet').forEach(s => s.addEventListener('click', e => { if (e.target === s) closeSheets(); }));
 
   // keyboard taps: chord mode plays, song mode advances
-  $('kb').addEventListener('click', e => {
-    if (S.mode === 'chord') { if (R.chord) playMidis(voice(R.chord, S.inv, S.lh).all.map(x => x.midi)); }
-    else if (R.song) goTo(R.idx + 1);
-    else openSongSheet();
-  });
+  $('kb').addEventListener('click', () => { if (R.chord) playMidis(voice(R.chord, S.inv, S.lh).all.map(x => x.midi)); });
+  $('pkb').addEventListener('click', () => { if (R.song) goTo(R.idx + 1); });
 
   // song controls
-  $('songPick').onclick = openSongSheet;
+  $('backBtn').onclick = () => setMode('songs');
+  $('performBtn').onclick = () => setPerform(true);
+  $('unperform').onclick = () => setPerform(false);
+  $('menuBtn').onclick = () => { updateMenu(); $('menuSheet').hidden = false; };
+  $('theoryBtn2').onclick = () => { closeSheets(); renderTheory(); $('theorySheet').hidden = false; };
+  $('editBtn').onclick = () => { if (S.songRef && S.songRef.mine) editBookSong(S.songRef.mine); };
+  $('voiceSeg').onclick = e => {
+    const v = e.target.dataset.v; if (!v) return;
+    S.smooth = v === 'smooth'; save();
+    if (R.song) { const i = R.idx; loadSong(S.songRef, { resetTranspose: false }); goTo(i); }
+    updateMenu();
+  };
+  $('kbSeg').onclick = e => { const k = e.target.dataset.k; if (!k) return; S.kbSize = k; save(); applyLook(); updateMenu(); requestAnimationFrame(() => { redrawKeyboards(); updateLane(); }); };
+  $('txtSeg').onclick = e => { const t = e.target.dataset.t; if (!t) return; S.txt = t; save(); applyLook(); updateMenu(); requestAnimationFrame(updateLane); };
+  applyLook();
   $('songSearch').addEventListener('input', () => { renderSongList(); updateWebLinks(); });
   $('pasteText').addEventListener('input', updatePasteCount);
   $('pasteTitle').addEventListener('input', () => { $('pasteTitle').dataset.auto = '0'; });
@@ -840,22 +993,21 @@ function init() {
   const shift = d => { if (R.song) { S.transpose = mod(S.transpose + d + 6) - 6; const i = R.idx; loadSong(S.songRef, { resetTranspose: false }); save(); goTo(i); } };
   $('tUp').onclick = () => shift(1);
   $('tDown').onclick = () => shift(-1);
-  $('bookBtn').onclick = toggleBook;
+  $('bookBtn').onclick = () => { toggleBook(); updateMenu(); };
   $('restoreFile').addEventListener('change', e => { const f = e.target.files[0]; if (f) importBook(f); e.target.value = ''; });
-  $('voiceBtn').onclick = () => { S.smooth = !S.smooth; save(); if (R.song) { const i = R.idx; loadSong(S.songRef, { resetTranspose: false }); goTo(i); } };
   $('prevBtn').onclick = () => R.song && goTo(R.idx - 1);
   $('nextBtn').onclick = () => R.song && goTo(R.idx + 1);
   $('listenBtn').onclick = () => (R.listening ? stopListening() : startListening());
   $('sens').addEventListener('input', e => { S.sens = +e.target.value; R.matcher.sens = S.sens; save(); });
   $('sNext').onclick = () => R.song && goTo(R.idx + 1);
   $('sSym').onclick = () => R.song && playMidis(R.song.voicings[R.idx].all.map(x => x.midi));
-  $('songTitle').parentElement.addEventListener('dblclick', () => { if (S.songRef && S.songRef.mine) editBookSong(S.songRef.mine); });
+  $('songTitle').parentElement.onclick = () => { updateMenu(); $('menuSheet').hidden = false; };
 
   // page-turner pedals and keyboards send arrows / page keys / space
   document.addEventListener('keydown', e => {
     if (e.target.matches('input, textarea')) { if (e.key === 'Escape') { e.target.blur(); closeSheets(); } return; }
     if (e.key === 'Escape') return closeSheets();
-    if (S.mode !== 'song' || !R.song) return;
+    if (S.mode !== 'play' || !R.song) return;
     if (['ArrowRight', 'PageDown', ' ', 'ArrowDown'].includes(e.key)) { e.preventDefault(); goTo(R.idx + 1); }
     if (['ArrowLeft', 'PageUp', 'ArrowUp'].includes(e.key)) { e.preventDefault(); goTo(R.idx - 1); }
   });

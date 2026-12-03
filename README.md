@@ -6,7 +6,9 @@ A phone-first web app for pianists: type any chord and see it on a keyboard, wit
 
 - **Chord**: `Am7/F`, `Cmaj9`, `G/B`, `F#m7b5`, `C7(b9,#11)`, `Bbsus4`… with correct spelling, other names (Am7/F = Fmaj9), inversions, and a left-hand bass note.
 - **Follow along**: the song shows as a lead sheet — chords over the lyrics, current chord lit, next chord outlined, the next lines already visible and scrolling up as you play. Chord-only songs show as bars. Tap any chord to jump there.
-- **Song**: pick a built-in song or progression, or paste chords copied from any chord site (lyrics and section names are ignored). Transpose, smooth voice-leading, Roman numerals.
+- **Two screens**: *Songs* is where you pick, search, paste or resume a song; *Play* is the music stand — NOW / NEXT / THEN, a section map, the lead sheet and the keyboard. ⤢ Perform mode hides every control (tap ⋯ to bring them back); ⋯ sets keyboard size (hidden → large) and text size. The screen stays awake while you play.
+- **Song**: pick a built-in song or progression, or paste chords copied from any chord site (lyrics and section names are kept and lined up). Transpose, smooth voice-leading, Roman numerals.
+- **Full screen on a phone**: add it to the home screen (iPhone: Share → Add to Home Screen; Android: ⋮ → Install app / Add to Home screen) and it opens with no browser bars.
 - **Songbook**: tap ☆ to keep any song (pasted songs are kept automatically); each song remembers its key. Edit ✎, remove ✕, and Back up / Restore the songbook as a file.
 - **Listen**: the microphone (or a USB/Bluetooth MIDI keyboard) checks that you played the chord shown and moves on. Page-turner pedals (arrow / page keys) also work.
 
