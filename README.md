@@ -9,6 +9,7 @@ A phone-first web app for pianists: type any chord and see it on a keyboard, wit
 - **Two screens**: *Songs* is where you pick, search, paste or resume a song; *Play* is the music stand — NOW / NEXT / THEN, a section map, the lead sheet and the keyboard. ⤢ Perform mode hides every control (tap ⋯ to bring them back); ⋯ sets keyboard size (hidden → large) and text size. The screen stays awake while you play.
 - **Song**: pick a built-in song or progression, or paste chords copied from any chord site (lyrics and section names are kept and lined up). Transpose, smooth voice-leading, Roman numerals.
 - **Full screen on a phone**: add it to the home screen (iPhone: Share → Add to Home Screen; Android: ⋮ → Install app / Add to Home screen) and it opens with no browser bars.
+- **Many songs at once**: paste a whole collection where each song starts with its title between two `=====` lines, give it a category (e.g. CHRISTMAS) and every song is saved into that group. Chord sheets that lost their flat signs when copied (B for B♭) are repaired, and a lone “(Chorus)” repeats the chorus.
 - **Songbook**: tap ☆ to keep any song (pasted songs are kept automatically); each song remembers its key. Edit ✎, remove ✕, and Back up / Restore the songbook as a file.
 - **Listen**: the microphone (or a USB/Bluetooth MIDI keyboard) checks that you played the chord shown and moves on. Page-turner pedals (arrow / page keys) also work.
 

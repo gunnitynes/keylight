@@ -2,7 +2,7 @@ import {
   parseChord, voice, inversionCount, inversionLabel, alsoKnownAs, buildDescription, usesBass,
   smoothInversion, estimateKey, keyName, keyUsesFlats, transposeSymbol, romanNumeral, mod,
 } from './chords.js';
-import { LIBRARY, parseSheet, parseSong } from './songs.js';
+import { LIBRARY, parseSheet, parseSong, splitSongs, repairFlats } from './songs.js';
 import { ChordMatcher, MicListener, MidiListener } from './listen.js';
 
 const $ = id => document.getElementById(id);
@@ -634,11 +634,19 @@ function renderSongList() {
   const match = s => !q || norm(s.title + ' ' + (s.artist || '')).includes(q);
   const book = S.mySongs.slice().sort((a, b) => (b.opened || b.added || 0) - (a.opened || a.added || 0));
   const bookFor = title => S.mySongs.find(x => x.fromLib === title);
+  const catKey = c => (c || '').trim().toUpperCase();
+  const cats = [...new Set([...S.mySongs.map(x => catKey(x.cat)), ...LIBRARY.map(x => catKey(x.cat))].filter(Boolean))].sort();
+  const libItem = (s, i) => ({ s, ref: { lib: i } });
   const groups = [
-    ['Songbook', book.filter(match).map(s => ({ s, ref: { mine: s.id }, mine: true }))],
-    ['Songs', LIBRARY.map((s, i) => ({ s, ref: { lib: i } })).filter(x => x.s.artist !== 'Progression' && match(x.s))],
-    ['Progressions', LIBRARY.map((s, i) => ({ s, ref: { lib: i } })).filter(x => x.s.artist === 'Progression' && match(x.s))],
+    ['Songbook', book.filter(x => !catKey(x.cat) && match(x)).map(s => ({ s, ref: { mine: s.id }, mine: true }))],
+    ...cats.map(c => [c, [
+      ...book.filter(x => catKey(x.cat) === c && match(x)).map(s => ({ s, ref: { mine: s.id }, mine: true })),
+      ...LIBRARY.map(libItem).filter(x => catKey(x.s.cat) === c && !bookFor(x.s.title) && match(x.s)),
+    ].sort((a, b) => a.s.title.localeCompare(b.s.title))]),
+    ['Songs', LIBRARY.map(libItem).filter(x => !x.s.cat && x.s.artist !== 'Progression' && match(x.s))],
+    ['Progressions', LIBRARY.map(libItem).filter(x => !x.s.cat && x.s.artist === 'Progression' && match(x.s))],
   ];
+  $('catList').innerHTML = cats.map(c => `<option value="${c.replace(/"/g, '&quot;')}">`).join('');
   let any = false;
   for (const [name, items] of groups) {
     const isBook = name === 'Songbook';
@@ -711,37 +719,58 @@ function updateWebLinks() {
   if (!$('pasteTitle').value || $('pasteTitle').dataset.auto === '1') { $('pasteTitle').value = q; $('pasteTitle').dataset.auto = '1'; }
 }
 
+function pastedSongs() {
+  return splitSongs($('pasteText').value).map(x => ({ ...x, ...repairFlats(x.text) }));
+}
+
 function updatePasteCount() {
-  const items = parseSheet($('pasteText').value);
-  $('pasteCount').textContent = $('pasteText').value.trim()
-    ? (items.length ? `${items.length} chords found: ${items.slice(0, 8).map(i => i.sym).join(' ')}${items.length > 8 ? '…' : ''}` : 'No chords found yet')
-    : '';
+  const raw = $('pasteText').value;
+  if (!raw.trim()) { $('pasteCount').textContent = ''; return; }
+  const songs = pastedSongs();
+  const fixed = songs.filter(x => x.flats).length;
+  const fixNote = fixed ? ` · flats restored in ${fixed === 1 && songs.length === 1 ? 'the chords' : fixed + (fixed === 1 ? ' song' : ' songs')} (B → B♭…)` : '';
+  if (songs.length > 1) {
+    $('pasteCount').textContent = `${songs.length} songs found: ${songs.map(x => x.title || 'Untitled').join(', ')}${fixNote}`;
+    $('pasteGo').textContent = $('pasteGo').dataset.edit ? 'Save changes' : `Save ${songs.length} songs`;
+    return;
+  }
+  if (!$('pasteGo').dataset.edit) $('pasteGo').textContent = 'Save & play';
+  const items = songs.length ? parseSong(songs[0].text).items : [];
+  $('pasteCount').textContent = items.length
+    ? `${items.length} chords found: ${items.slice(0, 8).map(i => i.sym).join(' ')}${items.length > 8 ? '…' : ''}${fixNote}`
+    : 'No chords found yet';
 }
 
 function savePasted() {
-  const text = $('pasteText').value;
-  const items = parseSheet(text);
-  if (!items.length) { $('pasteCount').textContent = 'No chords found — check the text'; return; }
-  const title = $('pasteTitle').value.trim() || 'My song';
+  const songs = pastedSongs();
+  if (!songs.length) { $('pasteCount').textContent = 'No chords found — check the text'; return; }
+  const cat = $('pasteCat').value.trim().toUpperCase() || undefined;
   const editing = $('pasteGo').dataset.edit;
-  let id;
-  if (editing) {
-    id = editing;
-    const s = S.mySongs.find(x => x.id === id);
-    if (s) { s.title = title; s.text = text; }
+  const ids = [];
+  if (editing && songs.length === 1) {
+    const s = S.mySongs.find(x => x.id === editing);
+    if (s) { s.title = $('pasteTitle').value.trim() || songs[0].title || s.title; s.text = songs[0].text; s.cat = cat; ids.push(s.id); }
   } else {
-    id = 's' + Date.now().toString(36);
-    S.mySongs.unshift({ id, title, artist: '', text, added: Date.now(), transpose: 0 });
+    const t0 = Date.now().toString(36);
+    songs.forEach((x, i) => {
+      const title = (songs.length === 1 && $('pasteTitle').value.trim()) || x.title || $('pasteTitle').value.trim() || 'My song';
+      const id = 's' + t0 + (songs.length > 1 ? '_' + i : '');
+      S.mySongs.push({ id, title, artist: '', cat, text: x.text, added: Date.now() - i, transpose: 0 });
+      ids.push(id);
+    });
     askPersist();
   }
   save();
-  loadSong({ mine: id });
-  setMode('play');
   $('pasteText').value = '';
   $('pasteTitle').value = '';
+  $('pasteCat').value = '';
   delete $('pasteGo').dataset.edit;
   $('pasteGo').textContent = 'Save & play';
   updatePasteCount();
+  if (ids.length === 1) { loadSong({ mine: ids[0] }); setMode('play'); return; }
+  renderSongList();
+  toast(`${ids.length} songs saved${cat ? ' under ' + cat : ''}`);
+  $('songSearch').scrollIntoView({ block: 'start' });
 }
 
 // ---------------- songbook ----------------
@@ -773,7 +802,7 @@ function toggleBook() {
   let entry = S.mySongs.find(x => x.fromLib === src.title);
   if (!entry) {
     entry = { id: 's' + Date.now().toString(36), title: src.title, artist: src.artist === 'Progression' ? '' : (src.artist || ''),
-      text: src.text, fromLib: src.title, added: Date.now(), transpose: S.transpose };
+      cat: src.cat, text: src.text, fromLib: src.title, added: Date.now(), transpose: S.transpose };
     S.mySongs.unshift(entry);
   }
   entry.transpose = S.transpose;
@@ -807,6 +836,7 @@ function editBookSong(id) {
   $('pasteTitle').value = s.title;
   $('pasteTitle').dataset.auto = '0';
   $('pasteText').value = s.text;
+  $('pasteCat').value = s.cat || '';
   $('pasteGo').dataset.edit = id;
   $('pasteGo').textContent = 'Save changes';
   updatePasteCount();
@@ -842,7 +872,7 @@ async function importBook(file) {
       const dup = S.mySongs.find(x => x.title === s.title && x.text === s.text);
       if (dup) continue;
       const id = S.mySongs.some(x => x.id === s.id) || !s.id ? 's' + Date.now().toString(36) + added : String(s.id);
-      S.mySongs.push({ id, title: String(s.title || 'Song'), artist: String(s.artist || ''), text: s.text,
+      S.mySongs.push({ id, title: String(s.title || 'Song'), artist: String(s.artist || ''), cat: s.cat ? String(s.cat) : undefined, text: s.text,
         fromLib: s.fromLib || undefined, added: s.added || Date.now(), opened: s.opened, transpose: +s.transpose || 0 });
       added++;
     }

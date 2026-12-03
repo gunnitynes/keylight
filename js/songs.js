@@ -51,7 +51,18 @@ Oh when the [C]saints go marching in
 Oh when the saints go marching [G7]in
 Oh [C]Lord, I [C7]want to [F]be in that [Fm]number
 When the [C]saints go [G7]marching [C]in` },
-  { title: 'Silent Night', artist: 'Franz Gruber', text: `[Verse 1]
+  { title: 'Jingle Bells', artist: 'James Lord Pierpont', cat: 'Christmas', text: `[Verse]
+[G]Dashing through the snow, in a [C]one-horse open sleigh
+O'er the [D7]fields we go, laughing [G]all the way
+Bells on bobtail [G7]ring, making [C]spirits bright
+What [G]fun it [E7]is to [Am]laugh and sing a [D7]sleighing song to[G]night!
+
+[Chorus]
+Jingle [G]bells, jingle bells, jingle [G7]all the way
+Oh what [C]fun it [G]is to ride in a [A7]one-horse open [D7]sleigh, hey!
+Jingle [G]bells, jingle bells, jingle [G7]all the way
+Oh what [C]fun it [G]is to ride in a [D7]one-horse open [G]sleigh!` },
+  { title: 'Silent Night', artist: 'Franz Gruber', cat: 'Christmas', text: `[Verse 1]
 [C]Silent night, holy night
 [G7]All is calm, [C]all is bright
 [F]Round yon virgin [C]mother and child
@@ -117,6 +128,115 @@ G7 F7 C7 G7` },
   { title: 'Slash-chord bass line', artist: 'Progression', text: 'C G/B Am7 Am7/G Fmaj7 C/E Dm7 G7' },
 ];
 
+/*
+  A paste can hold many songs, each under a banner:
+    =====
+    Song title
+    =====
+  Returns [{ title, text }]; one entry with title null when there are no banners.
+*/
+export function splitSongs(text) {
+  const L = String(text).split(/\r?\n/);
+  const rule = l => /^\s*[=\-_*#~]{5,}\s*$/.test(l);
+  const out = [];
+  let cur = null;
+  for (let i = 0; i < L.length; i++) {
+    if (rule(L[i]) && i + 2 < L.length && L[i + 1].trim() && !rule(L[i + 1]) && rule(L[i + 2])) {
+      cur = { title: L[i + 1].trim(), lines: [] };
+      out.push(cur);
+      i += 2;
+      continue;
+    }
+    if (!cur) { cur = { title: null, lines: [] }; out.push(cur); }
+    cur.lines.push(L[i]);
+  }
+  return out
+    .map(o => ({ title: o.title, text: o.lines.join('\n').replace(/^\s*\n|\s+$/g, '') }))
+    .filter(o => parseSong(o.text).items.length);
+}
+
+/*
+  Many chord sites lose the flat sign when text is copied: Bb shows as "B", Eb as "E".
+  If a sheet has no accidentals at all, try reading it under 0–6 flats in key-signature
+  order (B E A D G C F) and keep the reading whose chords sit best in one major key.
+  Returns { text, flats }.
+*/
+const FLAT_ORDER = 'BEADGCF';
+const MAJOR = [0, 2, 4, 5, 7, 9, 11];
+function sheetChords(text) {
+  const out = [];
+  String(text).split(/\r?\n/).forEach((line, li) => {
+    if (/\[[A-G][^\]]*\]/.test(line)) {
+      for (const m of line.matchAll(/\[([^\]]*)\]/g)) if (parseChord(m[1].trim())) out.push({ li, col: m.index + 1, sym: m[1].trim() });
+    } else {
+      const cl = chordLine(line);
+      if (cl) for (const c of cl.chords) out.push({ li, col: c.col, sym: c.sym });
+    }
+  });
+  return out;
+}
+const flatten = (sym, set) => sym.replace(/^([A-G])(?![#b♭♯])/, (m, l) => set.includes(l) ? l + 'b' : l)
+  .replace(/\/([A-G])(?![#b♭♯])/, (m, l) => '/' + (set.includes(l) ? l + 'b' : l));
+function keyFit(syms) {
+  const pcs = [];
+  for (const s of syms) { const c = parseChord(s); if (c) for (const t of c.tones) pcs.push(t.pc); }
+  if (!pcs.length) return 0;
+  let best = 0;
+  for (let k = 0; k < 12; k++) {
+    const sc = new Set(MAJOR.map(x => (x + k) % 12));
+    best = Math.max(best, pcs.filter(p => sc.has(p)).length / pcs.length);
+  }
+  return best;
+}
+export function repairFlats(text) {
+  const cs = sheetChords(text);
+  if (!cs.length || cs.some(c => /^[A-G][#b♭♯]|\/[A-G][#b♭♯]/.test(c.sym))) return { text, flats: 0 };
+  const syms = cs.map(c => c.sym);
+  const base = keyFit(syms);
+  let bestK = 0, bestFit = base;
+  for (let k = 1; k <= 6; k++) {
+    const set = FLAT_ORDER.slice(0, k);
+    const f = keyFit(syms.map(x => flatten(x, set)));
+    if (f > bestFit + 0.001) { bestK = k; bestFit = f; }
+  }
+  if (!bestK || bestFit - base < 0.08) return { text, flats: 0 };
+  const set = FLAT_ORDER.slice(0, bestK);
+  const L = String(text).split(/\r?\n/);
+  // rewrite right to left so earlier columns stay valid; eat a following space to keep lyrics aligned
+  for (const c of cs.slice().reverse()) {
+    const nu = flatten(c.sym, set);
+    if (nu === c.sym) continue;
+    let line = L[c.li];
+    const end = c.col + c.sym.length;
+    const grow = nu.length - c.sym.length;
+    let tail = line.slice(end);
+    const spaces = /^ +/.exec(tail);
+    if (spaces && spaces[0].length > grow && !line.includes('[')) tail = tail.slice(grow);
+    L[c.li] = line.slice(0, c.col) + nu + tail;
+  }
+  return { text: L.join('\n'), flats: bestK };
+}
+
+/* "(Chorus)" on its own, with nothing under it, means: play the chorus again. */
+function expandRepeats(text) {
+  const L = String(text).split(/\r?\n/);
+  const name = l => { const m = /^\s*[\[(]?\s*((?:chorus|refrain|verse|bridge|pre-?chorus)(?:\s*\d+)?)\s*[\])]?\s*:?\s*(?:x\s*\d+)?\s*$/i.exec(l); return m ? m[1].toLowerCase().replace(/\s+/g, ' ') : null; };
+  const blocks = {};
+  const out = [];
+  for (let i = 0; i < L.length; i++) {
+    const n = name(L[i]);
+    if (n) {
+      let j = i + 1;
+      const body = [];
+      while (j < L.length && L[j].trim() && !name(L[j])) body.push(L[j++]);
+      if (body.length) { blocks[n] = body; out.push('[' + L[i].trim().replace(/^[\[(]|[\])]:?$|:$/g, '').trim() + ']'); continue; }
+      if (blocks[n]) { out.push('[' + n.replace(/^./, c => c.toUpperCase()) + ']', ...blocks[n]); continue; }
+    }
+    out.push(L[i]);
+  }
+  return out.join('\n');
+}
+
 const SECTION_WORDS = /^(intro|verse|pre-?chorus|chorus|bridge|outro|solo|interlude|instrumental|coda|refrain|hook|ending|break|tag)\b/i;
 const REPEAT = /^[(\[]?\s*(?:x|×)\s*(\d+)\s*[)\]]?$|^[(\[]?\s*(\d+)\s*(?:x|×)\s*[)\]]?$/i;
 
@@ -172,7 +292,7 @@ export function parseSong(text) {
     pending = null;
   };
 
-  for (const raw of String(text).split(/\r?\n/)) {
+  for (const raw of expandRepeats(text).split(/\r?\n/)) {
     let line = raw.replace(/\[\/?tab\]/gi, '').replace(/\t/g, '    ').replace(/\s+$/, '');
     line = line.replace(/\[ch\](.*?)\[\/ch\]/gi, '$1'); // Ultimate Guitar markup
     if (!line.trim()) { flush(); continue; }

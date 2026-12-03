@@ -72,9 +72,13 @@
       </div>
       <div class="col">
         <h3>ADD A SONG</h3>
-        <p class="hint">Find the chords on a chord site, copy them (lyrics too) and paste them here. Section names and lyrics are lined up automatically.</p>
+        <p class="hint">Find the chords on a chord site, copy them (lyrics too) and paste them here. Section names and lyrics are lined up automatically. Paste several songs at once if each starts with its title between two lines of ===== signs.</p>
         <div id="webLinks" class="weblinks"></div>
-        <input id="pasteTitle" type="text" placeholder="Song title" autocomplete="off">
+        <div class="pastemeta">
+          <input id="pasteTitle" type="text" placeholder="Song title" autocomplete="off">
+          <input id="pasteCat" type="text" placeholder="Category (optional)" list="catList" autocomplete="off" autocapitalize="characters">
+          <datalist id="catList"></datalist>
+        </div>
         <textarea id="pasteText" rows="6" placeholder="[Verse]&#10;Am        F&#10;  lyrics are fine…&#10;C         G"></textarea>
         <div class="pastefoot">
           <span id="pasteCount" class="hint"></span>
