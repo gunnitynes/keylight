@@ -226,11 +226,13 @@ body.perform .pmap { padding-right: 52px; }
 /* lead sheet: chords over lyrics, current line on top */
 .lane {
   flex: 1; min-width: 0; min-height: 0; overflow-y: auto; position: relative;
-  background: var(--s1); border: 1px solid var(--line); border-radius: 11px; padding: 2px 14px 60vh;
+  background: var(--s1); border: 1px solid var(--line); border-radius: 11px; padding: 2px 14px 0;
   scrollbar-width: none; -webkit-overflow-scrolling: touch;
   user-select: none; -webkit-user-select: none;
 }
 .lane::-webkit-scrollbar { display: none; }
+/* room after the last line so it can scroll up to the reading spot (inside the scroll, so the box never grows) */
+.lane::after { content: ''; display: block; height: 60vh; }
 .ln { padding: 5px 0 6px; opacity: 0.42; transition: opacity 0.25s; }
 .ln.cur { opacity: 1; }
 .ln.ahead1 { opacity: 0.82; }
