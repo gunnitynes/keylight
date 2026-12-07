@@ -578,9 +578,9 @@ function stopListening() {
 }
 
 let lastHeardKey = '';
-function onMicFrame(chroma, levelDb, t) {
+function onMicFrame(chroma, levelDb, t, stable, all) {
   if (!R.listening || !R.song) return;
-  const r = R.matcher.push(chroma, levelDb, t);
+  const r = R.matcher.push(chroma, levelDb, t, stable, all);
   $('meterFill').style.width = Math.max(0, Math.min(100, (levelDb + 70) * 1.8)) + '%';
   const key = [...R.matcher.heard].sort().join(',');
   if (key !== lastHeardKey) { lastHeardKey = key; R.heard = new Set(R.matcher.heard); redrawSongKeys(); }

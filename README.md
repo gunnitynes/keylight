@@ -11,6 +11,6 @@ A phone-first web app for pianists: type any chord and see it on a keyboard, wit
 - **Full screen on a phone**: add it to the home screen (iPhone: Share → Add to Home Screen; Android: ⋮ → Install app / Add to Home screen) and it opens with no browser bars.
 - **Many songs at once**: paste a whole collection where each song starts with its title between two `=====` lines, give it a category (e.g. CHRISTMAS) and every song is saved into that group. Chord sheets that lost their flat signs when copied (B for B♭) are repaired, and a lone “(Chorus)” repeats the chorus.
 - **Songbook**: tap ☆ to keep any song (pasted songs are kept automatically); each song remembers its key. Edit ✎, remove ✕, and Back up / Restore the songbook as a file.
-- **Listen**: the microphone (or a USB/Bluetooth MIDI keyboard) checks that you played the chord shown and moves on. Page-turner pedals (arrow / page keys) also work.
+- **Listen**: the microphone (or a USB/Bluetooth MIDI keyboard) checks that you played the chord shown and moves on. It listens for the piano, not the room: a piano string holds one pitch on the piano's tuning, while a speaking voice glides, so voices nearby neither fake a chord nor hide one. Page-turner pedals (arrow / page keys) also work.
 
-Plain HTML/JS, no build step. Tests: `node tests/chords.test.js`, `node tests/sheet.test.js`, `node tests/listen.test.js`.
+Plain HTML/JS, no build step. Tests: `node tests/chords.test.js`, `node tests/sheet.test.js`, `node tests/christmas.test.js`, `node tests/listen.test.js`, `node tests/voice.test.js` (synthetic piano with a synthetic talking voice; ~1 min).
