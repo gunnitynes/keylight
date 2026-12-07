@@ -55,6 +55,8 @@ ok(p3.items.filter(i => /chorus/i.test(i.section || '')).length === 2, 'two chor
 ok(repairFlats('Bb F7 Eb').flats === 0, 'sheets with flats left alone');
 ok(repairFlats('C F G7 Dm A7 Em D7 Cdim').flats === 0, 'C song untouched');
 ok(repairFlats('A A7 D F7 B7 Bm7 E7 A C7 F7 Am7 B7 E7 Bm7 A F7 E7').flats > 0, 'Ab song gets flats');
+ok(repairFlats('E Cdim B7 E B7 E E Cdim B7 E B7 E D7 G C G C G B E B F7 B7 E Cdim B7 E B7 E').flats > 0, 'E chart with a bridge in G and no sharp chords gets flats');
+for (const t of ['E A B7 E A B7 E', 'A D E7 A D E7 A', 'E G A E G A E', 'E A B7 E C#m F#m B7 E', 'A E F#m D A E D A']) ok(repairFlats(t).flats === 0, 'real sharp-key song left alone: ' + t);
 ok(splitSongs('C G Am F').length === 1 && splitSongs('C G Am F')[0].title === null, 'plain paste is one song');
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

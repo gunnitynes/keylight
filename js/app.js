@@ -605,7 +605,7 @@ function onMidi(held) {
 function isChordTone(pc, ch) { return ch.tones.some(t => t.pc === pc); }
 
 // ---------------- song sheet ----------------
-const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const norm = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 function openSongSheet() { setMode('songs'); }
 
@@ -633,7 +633,7 @@ function renderSongList() {
   list.textContent = '';
   const match = s => !q || norm(s.title + ' ' + (s.artist || '')).includes(q);
   const book = S.mySongs.slice().sort((a, b) => (b.opened || b.added || 0) - (a.opened || a.added || 0));
-  const bookFor = title => S.mySongs.find(x => x.fromLib === title);
+  const bookFor = title => S.mySongs.find(x => x.fromLib === title || titleKey(x.title) === titleKey(title));
   const catKey = c => (c || '').trim().toUpperCase();
   const cats = [...new Set([...S.mySongs.map(x => catKey(x.cat)), ...LIBRARY.map(x => catKey(x.cat))].filter(Boolean))].sort();
   const libItem = (s, i) => ({ s, ref: { lib: i } });
@@ -719,25 +719,69 @@ function updateWebLinks() {
   if (!$('pasteTitle').value || $('pasteTitle').dataset.auto === '1') { $('pasteTitle').value = q; $('pasteTitle').dataset.auto = '1'; }
 }
 
+// "Let It Snow!" = "let it snow", "Theres No Place…" = "There's no place…"
+const titleKey = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const textKey = t => String(t || '').replace(/\s+/g, ' ').trim();
+
+// Each pasted song, flats repaired, marked against what is already here:
+//   new     — not in the songbook or the built-in list
+//   same    — already in the songbook (kept as it is: it may have your edits and key)
+//   longer  — the songbook copy is a cut-off version of this one (it gets the full text)
+//   builtin — one of the built-in songs
+//   repeat  — appears twice in this paste
 function pastedSongs() {
-  return splitSongs($('pasteText').value).map(x => ({ ...x, ...repairFlats(x.text) }));
+  const seen = new Set();
+  const editing = $('pasteGo').dataset.edit;
+  return splitSongs($('pasteText').value).map(x => {
+    const r = { ...x, ...repairFlats(x.text) };
+    const k = titleKey(r.title);
+    if (!r.title || editing) return { ...r, status: 'new' };
+    if (seen.has(k)) return { ...r, status: 'repeat' };
+    seen.add(k);
+    const mine = S.mySongs.find(m => titleKey(m.title) === k);
+    if (mine) {
+      const a = textKey(mine.text), b = textKey(r.text);
+      if (a === b) return { ...r, status: 'same', mine };
+      if (b.startsWith(a) && b.length > a.length) return { ...r, status: 'longer', mine };
+      return { ...r, status: 'same', mine };
+    }
+    if (LIBRARY.some(l => titleKey(l.title) === k)) return { ...r, status: 'builtin' };
+    return { ...r, status: 'new' };
+  });
+}
+
+function pasteSummary(songs) {
+  const n = st => songs.filter(x => x.status === st).length;
+  const parts = [];
+  if (n('same')) parts.push(`${n('same')} already in your songbook`);
+  if (n('builtin')) parts.push(`${n('builtin')} built in`);
+  if (n('repeat')) parts.push(`${n('repeat')} repeated`);
+  return { add: n('new'), fix: n('longer'), skipped: parts.join(', ') };
 }
 
 function updatePasteCount() {
   const raw = $('pasteText').value;
-  if (!raw.trim()) { $('pasteCount').textContent = ''; return; }
+  if (!raw.trim()) { $('pasteCount').textContent = ''; if (!$('pasteGo').dataset.edit) $('pasteGo').textContent = 'Save & play'; return; }
   const songs = pastedSongs();
-  const fixed = songs.filter(x => x.flats).length;
+  const fresh = songs.filter(x => x.status === 'new' || x.status === 'longer');
+  const fixed = fresh.filter(x => x.flats).length;
   const fixNote = fixed ? ` · flats restored in ${fixed === 1 && songs.length === 1 ? 'the chords' : fixed + (fixed === 1 ? ' song' : ' songs')} (B → B♭…)` : '';
   if (songs.length > 1) {
-    $('pasteCount').textContent = `${songs.length} songs found: ${songs.map(x => x.title || 'Untitled').join(', ')}${fixNote}`;
-    $('pasteGo').textContent = $('pasteGo').dataset.edit ? 'Save changes' : `Save ${songs.length} songs`;
+    const sm = pasteSummary(songs);
+    const list = songs.filter(x => x.status === 'new').map(x => x.title || 'Untitled');
+    $('pasteCount').textContent = `${songs.length} songs found`
+      + (list.length ? ` · new: ${list.join(', ')}` : ' · nothing new')
+      + (sm.fix ? ` · ${sm.fix} cut-off ${sm.fix === 1 ? 'copy' : 'copies'} completed` : '')
+      + (sm.skipped ? ` · skipped: ${sm.skipped}` : '') + fixNote;
+    const lbl = [sm.add ? `Add ${sm.add} ${sm.add === 1 ? 'song' : 'songs'}` : '', sm.fix ? `${sm.add ? 'complete' : 'Complete'} ${sm.fix}` : ''].filter(Boolean).join(', ');
+    $('pasteGo').textContent = $('pasteGo').dataset.edit ? 'Save changes' : lbl || 'Nothing to add';
     return;
   }
-  if (!$('pasteGo').dataset.edit) $('pasteGo').textContent = 'Save & play';
+  if (!$('pasteGo').dataset.edit) $('pasteGo').textContent = songs[0] && songs[0].status === 'same' ? 'Open it' : 'Save & play';
   const items = songs.length ? parseSong(songs[0].text).items : [];
   $('pasteCount').textContent = items.length
     ? `${items.length} chords found: ${items.slice(0, 8).map(i => i.sym).join(' ')}${items.length > 8 ? '…' : ''}${fixNote}`
+      + (songs[0].status === 'same' ? ' · already in your songbook' : songs[0].status === 'builtin' ? ' · also a built-in song' : '')
     : 'No chords found yet';
 }
 
@@ -747,29 +791,38 @@ function savePasted() {
   const cat = $('pasteCat').value.trim().toUpperCase() || undefined;
   const editing = $('pasteGo').dataset.edit;
   const ids = [];
+  let opened = null;
   if (editing && songs.length === 1) {
     const s = S.mySongs.find(x => x.id === editing);
     if (s) { s.title = $('pasteTitle').value.trim() || songs[0].title || s.title; s.text = songs[0].text; s.cat = cat; ids.push(s.id); }
+  } else if (songs.length === 1 && songs[0].status === 'same' && textKey(songs[0].mine.text) === textKey(songs[0].text)) {
+    opened = songs[0].mine.id; // the very same song again: just open it
   } else {
     const t0 = Date.now().toString(36);
     songs.forEach((x, i) => {
+      if (songs.length > 1 && x.status === 'longer') { x.mine.text = x.text; if (cat && !x.mine.cat) x.mine.cat = cat; ids.push(x.mine.id); return; }
+      if (songs.length > 1 && x.status !== 'new') return;
       const title = (songs.length === 1 && $('pasteTitle').value.trim()) || x.title || $('pasteTitle').value.trim() || 'My song';
       const id = 's' + t0 + (songs.length > 1 ? '_' + i : '');
       S.mySongs.push({ id, title, artist: '', cat, text: x.text, added: Date.now() - i, transpose: 0 });
       ids.push(id);
     });
-    askPersist();
+    if (ids.length) askPersist();
   }
   save();
+  const sm = pasteSummary(songs);
   $('pasteText').value = '';
   $('pasteTitle').value = '';
   $('pasteCat').value = '';
   delete $('pasteGo').dataset.edit;
   $('pasteGo').textContent = 'Save & play';
   updatePasteCount();
-  if (ids.length === 1) { loadSong({ mine: ids[0] }); setMode('play'); return; }
+  if (opened) { loadSong({ mine: opened }); setMode('play'); return; }
+  if (songs.length === 1 && ids.length === 1) { loadSong({ mine: ids[0] }); setMode('play'); return; }
   renderSongList();
-  toast(`${ids.length} songs saved${cat ? ' under ' + cat : ''}`);
+  toast(sm.add || sm.fix
+    ? `${sm.add} new ${sm.add === 1 ? 'song' : 'songs'}${cat ? ' under ' + cat : ''}${sm.fix ? `, ${sm.fix} completed` : ''}${sm.skipped ? ' · skipped ' + sm.skipped : ''}`
+    : `Nothing new — ${sm.skipped || 'all already here'}`);
   $('songSearch').scrollIntoView({ block: 'start' });
 }
 

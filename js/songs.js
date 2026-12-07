@@ -64,11 +64,51 @@ Jingle [G]bells, jingle bells, jingle [G7]all the way
 Oh what [C]fun it [G]is to ride in a [D7]one-horse open [G]sleigh!` },
   { title: 'Silent Night', artist: 'Franz Gruber', cat: 'Christmas', text: `[Verse 1]
 [C]Silent night, holy night
-[G7]All is calm, [C]all is bright
+[G7]All is calm, [C]all is [C7]bright
 [F]Round yon virgin [C]mother and child
 [F]Holy infant so [C]tender and mild
 [G7]Sleep in heavenly [C]peace
-[C]Sleep in [G7]heavenly [C]peace` },
+[C]Sleep in [G7]heavenly [C]peace
+
+[Verse 2]
+[C]Silent night, holy night
+[G7]Shepherds quake [C]at the [C7]sight
+[F]Glories stream from [C]heaven afar
+[F]Heavenly hosts sing [C]Alleluia
+[G7]Christ the Saviour is [C]born
+[C]Christ the [G7]Saviour is [C]born
+
+[Verse 3]
+[C]Silent night, holy night
+[G7]Son of God, [C]love's pure [C7]light
+[F]Radiant beams from [C]Thy holy face
+[F]With the dawn of re[C]deeming grace
+[G7]Jesus, Lord, at Thy [C]birth
+[C]Jesus, [G7]Lord, at Thy [C]birth` },
+  { title: 'We Wish You a Merry Christmas', artist: 'Traditional', cat: 'Christmas', text: `[Verse]
+We [F]wish you a merry [Bb]Christmas, we [G7]wish you a merry [C7]Christmas
+We [A7]wish you a merry [Dm]Christmas and a [Bb]happy [C7]New [F]Year
+
+[Chorus]
+[F]Good tidings we [C]bring to [G7]you and your [C]kin
+[F]Good tidings for [Dm]Christmas and a [Bb]happy [C7]New [F]Year
+
+[Verse 2]
+Oh, [F]bring us some figgy [Bb]pudding, oh, [G7]bring us some figgy [C7]pudding
+Oh, [A7]bring us some figgy [Dm]pudding, and [Bb]bring it [C7]right [F]here
+
+[Verse 3]
+We [F]won't go until we [Bb]get some, we [G7]won't go until we [C7]get some
+We [A7]won't go until we [Dm]get some, so [Bb]bring it [C7]right [F]here` },
+  { title: 'Toyland', artist: 'Victor Herbert (1903)', cat: 'Christmas', text: `[Verse]
+[F]Toyland, [Am]Toyland
+[Gm]Little girl and [C7]boy[Fdim]land[F]
+[Bb]While you dwell [Bbm]within [F]it
+[G7]You are ever happy [C7]then
+[F]Childhood's [Am]joyland
+[Gm]Mystic, merry [C7]Toy[Fdim]land[F]
+[Bb]Once you pass its [Bbm]bor[F]ders[D7]
+[Gm]You can ne'er re[C7]turn a[F]gain` },
   { title: 'Happy Birthday', artist: 'Traditional', text: `Happy [C]birthday to [G7]you
 Happy birthday to [C]you
 Happy birthday, dear [C7]some[F]one
@@ -177,29 +217,35 @@ function sheetChords(text) {
 }
 const flatten = (sym, set) => sym.replace(/^([A-G])(?![#b♭♯])/, (m, l) => set.includes(l) ? l + 'b' : l)
   .replace(/\/([A-G])(?![#b♭♯])/, (m, l) => '/' + (set.includes(l) ? l + 'b' : l));
-function keyFit(syms) {
+function keyFit(syms, withKey = false) {
   const pcs = [];
   for (const s of syms) { const c = parseChord(s); if (c) for (const t of c.tones) pcs.push(t.pc); }
-  if (!pcs.length) return 0;
-  let best = 0;
+  if (!pcs.length) return withKey ? { fit: 0, key: 0 } : 0;
+  let best = 0, key = 0;
   for (let k = 0; k < 12; k++) {
     const sc = new Set(MAJOR.map(x => (x + k) % 12));
-    best = Math.max(best, pcs.filter(p => sc.has(p)).length / pcs.length);
+    const f = pcs.filter(p => sc.has(p)).length / pcs.length;
+    if (f > best) { best = f; key = k; }
   }
-  return best;
+  return withKey ? { fit: best, key } : best;
 }
+const SHARP_KEYS = new Set([9, 4, 11, 6, 1]); // A E B F# C#
 export function repairFlats(text) {
   const cs = sheetChords(text);
   if (!cs.length || cs.some(c => /^[A-G][#b♭♯]|\/[A-G][#b♭♯]/.test(c.sym))) return { text, flats: 0 };
   const syms = cs.map(c => c.sym);
-  const base = keyFit(syms);
+  const lit = keyFit(syms, true);
+  const base = lit.fit;
+  // a chart that reads as E, A or B major without a single sharp chord (no C#m, F#m…)
+  // has very likely lost its flats, so a smaller gain is enough there
+  const need = SHARP_KEYS.has(lit.key) ? 0.05 : 0.08;
   let bestK = 0, bestFit = base;
   for (let k = 1; k <= 6; k++) {
     const set = FLAT_ORDER.slice(0, k);
     const f = keyFit(syms.map(x => flatten(x, set)));
     if (f > bestFit + 0.001) { bestK = k; bestFit = f; }
   }
-  if (!bestK || bestFit - base < 0.08) return { text, flats: 0 };
+  if (!bestK || bestFit - base < need) return { text, flats: 0 };
   const set = FLAT_ORDER.slice(0, bestK);
   const L = String(text).split(/\r?\n/);
   // rewrite right to left so earlier columns stay valid; eat a following space to keep lyrics aligned
