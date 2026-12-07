@@ -19,7 +19,8 @@ const S = Object.assign({
   songRef: null,      // {lib: index} or {mine: id}
   transpose: 0,
   smooth: true,
-  acc: 'auto',     // chord spelling: 'auto' (as the key spells it) | 'sharp' | 'flat'
+  acc: 'auto',
+  prepMode: 'ask', // before a song: 'ask' (offer) | 'always' | 'off'     // chord spelling: 'auto' (as the key spells it) | 'sharp' | 'flat'
   sens: 0.5,
   rotateDismissed: false,
   kbSize: 'm',
@@ -39,12 +40,15 @@ const R = {               // runtime (not saved)
   heard: new Set(),
   held: new Set(),
   midiArmed: false,
+  prep: null,             // { list:[{sym, idx, count, section, done}], i } while going over the chords
+  prepPending: false,     // a song was just opened (may start with the chords)
+  leftStart: false,       // the player has moved past the first chord
 };
 
 function load() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
 function save() {
-  const { mode, chordText, inv, lh, recent, mySongs, songRef, transpose, smooth, acc, sens, rotateDismissed, kbSize, txt, perform, installDismissed } = S;
-  try { localStorage.setItem(STORE, JSON.stringify({ mode, chordText, inv, lh, recent, mySongs, songRef, transpose, smooth, acc, sens, rotateDismissed, kbSize, txt, perform, installDismissed })); } catch {}
+  const { mode, chordText, inv, lh, recent, mySongs, songRef, transpose, smooth, acc, prepMode, sens, rotateDismissed, kbSize, txt, perform, installDismissed } = S;
+  try { localStorage.setItem(STORE, JSON.stringify({ mode, chordText, inv, lh, recent, mySongs, songRef, transpose, smooth, acc, prepMode, sens, rotateDismissed, kbSize, txt, perform, installDismissed })); } catch {}
 }
 
 // ---------------- audio ----------------
@@ -321,6 +325,8 @@ function loadSong(ref, { resetTranspose = true } = {}) {
   const keyLabel = S.acc === 'sharp' || S.acc === 'flat' ? pcName(k1.tonic, S.acc === 'flat') + (k1.minor ? ' minor' : ' major') : keyName(k1);
   R.song = { title: src.title, artist: src.artist, items, lines: parsed.lines, chords, voicings, key: k1, keyLabel, range: rangeFor(withBass), span: [Math.min(...allM), Math.max(...allM)] };
   R.idx = 0;
+  if (resetTranspose) { R.prep = null; document.body.classList.remove('prepping'); R.prepPending = true; R.leftStart = false; }
+  else if (R.prep) { const keep = R.prep.i; R.prep.list = prepList(R.song); R.prep.i = Math.min(keep, R.prep.list.length - 1); }
   save();
   R.laneScrolled = false;
   buildLane();
@@ -337,10 +343,13 @@ function targetFor(i) {
   return { pcs, required };
 }
 
+// the song position being practised: the chord on screen, or the prep chord
+function curIdx() { return R.prep ? R.prep.list[R.prep.i].idx : R.idx; }
 function armTarget() {
   if (!R.song) return;
-  const t = targetFor(R.idx);
-  const prev = R.idx > 0 ? targetFor(R.idx - 1).pcs : null;
+  const t = targetFor(curIdx());
+  const prev = R.prep ? (R.prep.i > 0 ? targetFor(R.prep.list[R.prep.i - 1].idx).pcs : null)
+    : R.idx > 0 ? targetFor(R.idx - 1).pcs : null;
   R.matcher.setTarget(t, prev);
   R.midiArmed = false;
   R.heard = new Set();
@@ -351,6 +360,7 @@ function goTo(i, { fromListen = false } = {}) {
   const n = R.song.chords.length;
   if (i >= n) { i = 0; flashState('Song finished — back to the top', 'ok'); }
   R.idx = mod(i, n);
+  if (R.idx > 0) R.leftStart = true;
   armTarget();
   renderSong();
   if (fromListen && navigator.vibrate) navigator.vibrate(12);
@@ -389,7 +399,97 @@ function renderSong() {
   $('sThen').textContent = n > 2 ? song.chords[(R.idx + 2) % n].symbol : '';
   const ghost = n > 1 ? nv.all.map(x => x.midi) : [];
   drawKeyboard({ svg: 'pkb', lo: song.range[0], hi: song.range[1], span: song.span, notes: v.all, ghost, heard: R.heard, held: R.held });
+  const uniq = new Set(song.chords.map(c => c.symbol)).size;
+  $('prepOffer').hidden = !!R.prep || R.leftStart || S.prepMode !== 'ask' || uniq < 2;
+  $('prepOffer').textContent = `Go over the ${uniq} chords first ›`;
+  if (R.prep) renderPrep();
   if (!$('theorySheet').hidden) renderTheory();
+}
+
+// ---------------- prepare: every chord of the song, one at a time ----------------
+function prepList(song) {
+  const by = new Map();
+  let section = '';
+  song.items.forEach((it, i) => {
+    if (it.section) section = it.section;
+    const sym = song.chords[i].symbol;
+    if (!by.has(sym)) by.set(sym, { sym, idx: i, count: 0, section, done: false });
+    by.get(sym).count++;
+  });
+  return [...by.values()];
+}
+function startPrep(i = 0) {
+  if (!R.song) return;
+  R.prep = { list: prepList(R.song), i };
+  document.body.classList.add('prepping');
+  $('prepView').hidden = false;
+  armTarget();
+  renderSong();
+}
+function endPrep() {
+  R.prep = null;
+  R.leftStart = true;
+  document.body.classList.remove('prepping');
+  $('prepView').hidden = true;
+  R.laneScrolled = false;
+  goTo(0);
+  requestAnimationFrame(() => { R.laneScrolled = false; renderSong(); });
+  flashState('Here we go — ' + R.song.chords[0].symbol + ' first', 'ok');
+}
+function prepGo(i) {
+  if (!R.prep) return;
+  R.prep.i = mod(i, R.prep.list.length);
+  armTarget();
+  renderSong();
+}
+function prepMatched() {
+  const P = R.prep;
+  P.list[P.i].done = true;
+  if (navigator.vibrate) navigator.vibrate(12);
+  const left = P.list.findIndex((c, k) => !c.done && k > P.i);
+  const any = left >= 0 ? left : P.list.findIndex(c => !c.done);
+  if (any >= 0) setTimeout(() => R.prep === P && prepGo(any), 350);
+  else { armTarget(); renderSong(); }
+}
+function renderPrep() {
+  const P = R.prep, song = R.song;
+  const c = P.list[P.i], ch = song.chords[c.idx], v = song.voicings[c.idx];
+  const n = P.list.length, done = P.list.filter(x => x.done).length;
+  $('prepCount').textContent = `${n} chords${done ? ` · ${done} played` : ''}`;
+  const box = $('prepChips');
+  if (box.childElementCount !== n || box.dataset.song !== song.title + song.key.tonic) {
+    box.textContent = '';
+    box.dataset.song = song.title + song.key.tonic;
+    P.list.forEach((x, k) => { const b = document.createElement('button'); b.textContent = x.sym; b.onclick = () => prepGo(k); box.appendChild(b); });
+  }
+  [...box.children].forEach((b, k) => {
+    b.textContent = P.list[k].sym;
+    b.classList.toggle('cur', k === P.i);
+    b.classList.toggle('done', P.list[k].done && k !== P.i);
+    b.classList.toggle('nx', n > 1 && k === (P.i + 1) % n && k !== P.i);
+  });
+  const cur = box.children[P.i];
+  if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  $('prepSym').textContent = ch.symbol;
+  const lab = inversionLabel(ch, 'auto', v.inv);
+  $('prepLong').textContent = `${ch.longName} · ${lab.main.toLowerCase()}`;
+  const where = c.section ? ` · first in ${c.section}` : '';
+  $('prepMeta').textContent = `${romanNumeral(ch, song.key)} · played ${c.count}× in the song${where}`;
+  const h = $('prepHint');
+  if (done === n) { h.className = 'prephint ok'; h.textContent = `All ${n} chords played ✓ — you're ready. Start the song when you like.`; }
+  else {
+    h.className = 'prephint';
+    h.textContent = R.listening
+      ? 'Play each chord — it ticks off when it is heard. Tap a chord to practise it again.'
+      : 'Look at each chord and try it out. Tap ▶ Hear to hear it, 🎤 to have it checked, or › for the next one.';
+  }
+  const nextI = n > 1 ? P.list[(P.i + 1) % n].idx : null;
+  drawKeyboard({ svg: 'pkb', lo: song.range[0], hi: song.range[1], span: song.span, notes: v.all,
+    ghost: nextI == null ? [] : song.voicings[nextI].all.map(x => x.midi), heard: R.heard, held: R.held });
+}
+function step(d) {
+  if (!R.song) return;
+  if (R.prep) prepGo(R.prep.i + d); else goTo(R.idx + d);
 }
 
 // ---------- lead sheet lane: the song as chords over lyrics ----------
@@ -510,8 +610,9 @@ function updateLane() {
 function redrawSongKeys() {
   if (S.mode !== 'play' || !R.song) return;
   const song = R.song, n = song.chords.length;
-  const v = song.voicings[R.idx];
-  const ghost = n > 1 ? song.voicings[(R.idx + 1) % n].all.map(x => x.midi) : [];
+  const v = song.voicings[curIdx()];
+  const nextI = R.prep ? (R.prep.list.length > 1 ? R.prep.list[(R.prep.i + 1) % R.prep.list.length].idx : null) : (n > 1 ? (R.idx + 1) % n : null);
+  const ghost = nextI == null ? [] : song.voicings[nextI].all.map(x => x.midi);
   drawKeyboard({ svg: 'pkb', lo: song.range[0], hi: song.range[1], span: song.span, notes: v.all, ghost, heard: R.heard, held: R.held });
 }
 
@@ -588,22 +689,22 @@ function onMicFrame(chroma, levelDb, t, stable, all) {
   $('meterFill').style.width = Math.max(0, Math.min(100, (levelDb + 70) * 1.8)) + '%';
   const key = [...R.matcher.heard].sort().join(',');
   if (key !== lastHeardKey) { lastHeardKey = key; R.heard = new Set(R.matcher.heard); redrawSongKeys(); }
-  if (r.matched) { flashState('✓ ' + R.song.chords[R.idx].symbol, 'ok'); goTo(R.idx + 1, { fromListen: true }); }
+  if (r.matched) { flashState('✓ ' + R.song.chords[curIdx()].symbol, 'ok'); if (R.prep) prepMatched(); else goTo(R.idx + 1, { fromListen: true }); }
 }
 
 function onMidi(held) {
   R.held = new Set(held);
   if (!R.song) return;
-  const t = targetFor(R.idx);
+  const t = targetFor(curIdx());
   const pcs = new Set([...held].map(m => mod(m)));
   R.heard = new Set([...pcs].filter(pc => t.pcs.includes(pc)));
   redrawSongKeys();
   if (!R.midiArmed) return;
   const allIn = t.required.every(pc => pcs.has(pc));
-  const noWrong = [...pcs].every(pc => t.pcs.includes(pc) || isChordTone(pc, R.song.chords[R.idx]));
+  const noWrong = [...pcs].every(pc => t.pcs.includes(pc) || isChordTone(pc, R.song.chords[curIdx()]));
   if (allIn && noWrong) {
-    flashState('✓ ' + R.song.chords[R.idx].symbol, 'ok');
-    goTo(R.idx + 1, { fromListen: true });
+    flashState('✓ ' + R.song.chords[curIdx()].symbol, 'ok');
+    if (R.prep) prepMatched(); else goTo(R.idx + 1, { fromListen: true });
   }
 }
 function isChordTone(pc, ch) { return ch.tones.some(t => t.pc === pc); }
@@ -961,6 +1062,7 @@ function setMode(m) {
   document.body.classList.toggle('perform', play && S.perform);
   $('unperform').hidden = !(play && S.perform);
   if (!play) {
+    if (R.prep) { R.prep = null; document.body.classList.remove('prepping'); }
     if (R.listening) stopListening();
     releaseWake();
     if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
@@ -970,6 +1072,7 @@ function setMode(m) {
   else {
     if (!R.song && S.songRef) loadSong(S.songRef, { resetTranspose: false });
     if (!R.song) { setMode('songs'); return; }
+    if (R.prepPending) { R.prepPending = false; if (S.prepMode === 'always' && R.song.chords.length > 1) startPrep(); }
     keepAwake();
     renderSong();
     // sizes are only known once the screen is visible
@@ -1019,6 +1122,8 @@ function updateMenu() {
   $('bookBtn').textContent = inBook ? '★ In songbook — remove' : '☆ Add to songbook';
   $('editBtn').hidden = !inBook;
   document.querySelectorAll('#voiceSeg button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'smooth') === S.smooth));
+  document.querySelectorAll('#prepSeg button').forEach(b => b.classList.toggle('on', b.dataset.p === (S.prepMode || 'ask')));
+  $('prepBtn').textContent = R.prep ? '▶ Start the song' : '🎹 Go over the chords';
   document.querySelectorAll('#accSeg button').forEach(b => b.classList.toggle('on', b.dataset.a === (S.acc || 'auto')));
   document.querySelectorAll('#kbSeg button').forEach(b => b.classList.toggle('on', b.dataset.k === S.kbSize));
   document.querySelectorAll('#txtSeg button').forEach(b => b.classList.toggle('on', b.dataset.t === S.txt));
@@ -1056,7 +1161,7 @@ function init() {
 
   // keyboard taps: chord mode plays, song mode advances
   $('kb').addEventListener('click', () => { if (R.chord) playMidis(voice(R.chord, S.inv, S.lh).all.map(x => x.midi)); });
-  $('pkb').addEventListener('click', () => { if (R.song) goTo(R.idx + 1); });
+  $('pkb').addEventListener('click', () => step(1));
 
   // song controls
   $('backBtn').onclick = () => setMode('songs');
@@ -1071,6 +1176,13 @@ function init() {
     if (R.song) { const i = R.idx; loadSong(S.songRef, { resetTranspose: false }); goTo(i); }
     updateMenu();
   };
+  $('prepSeg').onclick = e => { const p = e.target.dataset.p; if (!p) return; S.prepMode = p; save(); updateMenu(); renderSong(); };
+  $('prepBtn').onclick = () => { closeSheets(); if (R.prep) endPrep(); else startPrep(); };
+  $('prepOffer').onclick = () => startPrep();
+  $('prepStart').onclick = () => endPrep();
+  $('prepPrev').onclick = () => step(-1);
+  $('prepNext').onclick = () => step(1);
+  $('prepHear').onclick = () => R.song && playMidis(R.song.voicings[curIdx()].all.map(x => x.midi));
   $('accSeg').onclick = e => {
     const a = e.target.dataset.a; if (!a) return;
     S.acc = a; save();
@@ -1102,8 +1214,8 @@ function init() {
     if (e.target.matches('input, textarea')) { if (e.key === 'Escape') { e.target.blur(); closeSheets(); } return; }
     if (e.key === 'Escape') return closeSheets();
     if (S.mode !== 'play' || !R.song) return;
-    if (['ArrowRight', 'PageDown', ' ', 'ArrowDown'].includes(e.key)) { e.preventDefault(); goTo(R.idx + 1); }
-    if (['ArrowLeft', 'PageUp', 'ArrowUp'].includes(e.key)) { e.preventDefault(); goTo(R.idx - 1); }
+    if (['ArrowRight', 'PageDown', ' ', 'ArrowDown'].includes(e.key)) { e.preventDefault(); step(1); }
+    if (['ArrowLeft', 'PageUp', 'ArrowUp'].includes(e.key)) { e.preventDefault(); step(-1); }
   });
 
   $('rotateX').onclick = () => { S.rotateDismissed = true; save(); updateRotateHint(); };

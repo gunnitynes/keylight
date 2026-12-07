@@ -121,6 +121,26 @@
       <button id="nextBtn" class="pnav" title="Next chord" aria-label="Next chord">›</button>
     </div>
     <div id="lane" class="lane" aria-label="Chords and lyrics"></div>
+    <button id="prepOffer" class="prepoffer" hidden></button>
+  </div>
+  <!-- PREPARE: go over every chord of the song before playing it -->
+  <div id="prepView" class="prepview" hidden>
+    <div class="prephead">
+      <span class="preptitle">GET READY · <b id="prepCount"></b></span>
+      <button id="prepStart" class="btn primary">Start the song ▶</button>
+    </div>
+    <div id="prepChips" class="prepchips" aria-label="Chords in this song"></div>
+    <div class="prepmain">
+      <button id="prepPrev" class="pnav" title="Previous chord" aria-label="Previous chord">‹</button>
+      <div class="prepinfo">
+        <div class="prepsym" id="prepSym">—</div>
+        <div class="preplong" id="prepLong"></div>
+        <div class="prepmeta" id="prepMeta"></div>
+      </div>
+      <button id="prepHear" class="btn" title="Hear it">▶ Hear</button>
+      <button id="prepNext" class="pnav" title="Next chord" aria-label="Next chord">›</button>
+    </div>
+    <div class="prephint" id="prepHint"></div>
   </div>
   <div id="listenBar" class="listenbar" hidden>
     <span id="listenState">Listening…</span>
@@ -146,7 +166,9 @@
   <div class="sheet-card menu">
     <button class="sheet-x" data-close>✕</button>
     <h3>SONG</h3>
-    <div class="mrow"><button id="bookBtn" class="btn">☆ Add to songbook</button><button id="editBtn" class="btn">✎ Edit chords</button><button id="theoryBtn2" class="btn">Theory of this chord</button></div>
+    <div class="mrow"><button id="prepBtn" class="btn">🎹 Go over the chords</button><button id="bookBtn" class="btn">☆ Add to songbook</button><button id="editBtn" class="btn">✎ Edit chords</button><button id="theoryBtn2" class="btn">Theory of this chord</button></div>
+    <h3>BEFORE EACH SONG</h3>
+    <div class="mrow seg2" id="prepSeg"><button data-p="ask">Offer to go over the chords</button><button data-p="always">Always go over the chords</button><button data-p="off">Start right away</button></div>
     <h3>CHORDS ON THE KEYBOARD</h3>
     <div class="mrow seg2" id="voiceSeg"><button data-v="smooth">Smooth — least hand movement</button><button data-v="root">Root position</button></div>
     <h3>SHARPS AND FLATS</h3>
