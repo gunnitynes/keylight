@@ -194,6 +194,30 @@
   </div>
 </div>
 
+<!-- Sync between my own devices -->
+<div id="syncSheet" class="sheet" hidden>
+  <div class="sheet-card menu sync">
+    <button class="sheet-x" data-close>✕</button>
+    <h3>SYNC MY SONGBOOK</h3>
+    <p class="syncstatus" id="syncStatus"></p>
+    <div id="syncOff">
+      <p class="hint">Keeps your songbook the same on your computer and your phone. The songs are stored in a <b>private</b> GitHub repository that only you can see; the public site never has them.</p>
+      <ol class="syncsteps">
+        <li><a id="syncKeyLink" target="_blank" rel="noopener">Make a key on GitHub ↗</a> — under <i>Repository access</i> choose <b>Only select repositories</b> → <b id="syncRepoName">keylight-songbook</b>; under <i>Permissions → Contents</i> choose <b>Read and write</b>. Copy the key it shows.</li>
+        <li>Paste it here, on each of your devices (on a Mac + iPhone you can copy on one and paste on the other).</li>
+      </ol>
+      <input id="syncKey" type="password" placeholder="Paste the key (github_pat_…)" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <details class="syncmore"><summary>Repository</summary><input id="syncRepo" type="text" autocapitalize="off" spellcheck="false"></details>
+      <div class="mrow"><button id="syncConnect" class="btn primary">Connect this device</button></div>
+    </div>
+    <div id="syncOn" hidden>
+      <p class="hint">Songs you add, edit or remove here show up on your other devices the next time you open Keylight there — and the other way round.</p>
+      <div class="mrow"><button id="syncNow" class="btn">⟳ Sync now</button><button id="syncOffBtn" class="btn">Disconnect this device</button></div>
+      <p class="hint small">Disconnecting keeps the songs on this device and forgets the key. To cancel the key everywhere, delete it on GitHub (Settings → Developer settings → Personal access tokens).</p>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast" hidden></div>
 <input id="restoreFile" type="file" accept=".json,application/json" hidden>
 <script type="module" src="js/app.js"></script>

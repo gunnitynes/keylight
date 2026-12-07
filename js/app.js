@@ -3,6 +3,7 @@ import {
   smoothInversion, estimateKey, keyName, keyUsesFlats, transposeSymbol, romanNumeral, mod, respellSymbol, pcName,
 } from './chords.js';
 import { LIBRARY, parseSheet, parseSong, splitSongs, repairFlats } from './songs.js';
+import { SYNC_STORE, DEFAULT_REPO, syncOnce, pick, SyncError } from './sync.js';
 import { ChordMatcher, MicListener, MidiListener } from './listen.js';
 
 const $ = id => document.getElementById(id);
@@ -49,7 +50,76 @@ function load() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } 
 function save() {
   const { mode, chordText, inv, lh, recent, mySongs, songRef, transpose, smooth, acc, prepMode, sens, rotateDismissed, kbSize, txt, perform, installDismissed } = S;
   try { localStorage.setItem(STORE, JSON.stringify({ mode, chordText, inv, lh, recent, mySongs, songRef, transpose, smooth, acc, prepMode, sens, rotateDismissed, kbSize, txt, perform, installDismissed })); } catch {}
+  scheduleSync();
 }
+
+// ---------------- sync between my own devices (private GitHub repo) ----------------
+const SY = { cfg: loadSync(), busy: false, again: false, timer: 0, status: '', cls: '' };
+function loadSync() { try { return JSON.parse(localStorage.getItem(SYNC_STORE)) || {}; } catch { return {}; } }
+function saveSync() { try { localStorage.setItem(SYNC_STORE, JSON.stringify(SY.cfg)); } catch {} }
+const bookSig = () => JSON.stringify(S.mySongs.map(pick));
+const syncOn = () => !!SY.cfg.token;
+function scheduleSync(delay = 1500) {
+  if (!syncOn() || bookSig() === SY.cfg.sig) return;
+  clearTimeout(SY.timer);
+  SY.timer = setTimeout(() => doSync(), delay);
+}
+function syncStatus(text, cls = '') {
+  SY.status = text; SY.cls = cls;
+  const el = $('syncStatus');
+  if (el) { el.textContent = text; el.className = 'syncstatus ' + cls; }
+}
+async function doSync({ quiet = true } = {}) {
+  if (!syncOn()) return;
+  if (SY.busy) { SY.again = true; return; }
+  SY.busy = true;
+  syncStatus('Syncing…');
+  const device = /iPhone|iPad|Android/i.test(navigator.userAgent) ? 'phone' : 'computer';
+  try {
+    const before = bookSig();
+    const r = await syncOnce(SY.cfg, S.mySongs, device);
+    // songs edited here while we were talking to GitHub win: sync again right after
+    if (bookSig() !== before) SY.again = true;
+    else {
+      const opened = new Map(S.mySongs.map(x => [x.id, x.opened]));
+      S.mySongs = r.songs.map(x => ({ ...x, opened: opened.get(x.id) ?? x.opened }));
+    }
+    Object.assign(SY.cfg, { base: r.base, sha: r.sha, last: Date.now(), sig: bookSig() });
+    delete SY.cfg.pending;
+    saveSync();
+    try { localStorage.setItem(STORE, JSON.stringify({ ...load(), mySongs: S.mySongs })); } catch {}
+    const changed = before !== bookSig();
+    syncStatus(`✓ Synced ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${S.mySongs.length} song${S.mySongs.length === 1 ? '' : 's'}`, 'ok');
+    if (changed) { if (S.mode === 'songs') renderSongList(); if (!quiet) toast('Songbook updated from your other device'); }
+    else if (!quiet) toast('Songbook is up to date');
+  } catch (e) {
+    syncStatus(e instanceof SyncError ? e.message : 'Sync failed: ' + (e && e.message), e && e.kind === 'offline' ? '' : 'err');
+    // a key that never worked is not kept: show the form again
+    if (SY.cfg.pending && e && (e.kind === 'key' || e.kind === 'repo')) { const st = SY.status; SY.cfg = { repo: SY.cfg.repo }; saveSync(); SY.status = st; }
+    if (!quiet || (e && e.kind !== 'offline')) toast(e.message || 'Sync failed');
+  } finally {
+    SY.busy = false;
+    updateSyncSheet();
+    if (S.mode === 'songs') renderSongList();
+    if (SY.again) { SY.again = false; setTimeout(() => doSync(), 300); }
+  }
+}
+function keyLink(repo) {
+  const q = new URLSearchParams({ name: 'Keylight songbook', description: `Keylight: sync the songbook in ${repo}`, contents: 'write' });
+  return 'https://github.com/settings/personal-access-tokens/new?' + q;
+}
+function updateSyncSheet() {
+  const on = syncOn();
+  $('syncOff').hidden = on;
+  $('syncOn').hidden = !on;
+  const repo = SY.cfg.repo || DEFAULT_REPO;
+  $('syncRepo').value = repo;
+  $('syncRepoName').textContent = repo.split('/').pop();
+  $('syncKeyLink').href = keyLink(repo);
+  if (!on && !(SY.cls === 'err' && SY.status)) syncStatus('Not connected on this device.');
+  else if (SY.status) syncStatus(SY.status, SY.cls);
+}
+function openSync() { updateSyncSheet(); $('syncSheet').hidden = false; }
 
 // ---------------- audio ----------------
 let actx = null;
@@ -764,7 +834,10 @@ function renderSongList() {
     if (isBook) {
       const act = document.createElement('div');
       act.className = 'grpact';
-      if (S.mySongs.length) act.appendChild(mkBtn('Send to phone', sendBook));
+      const sb = mkBtn(syncOn() ? (SY.busy ? '⟳ Syncing' : '⟳ Synced') : '⟳ Sync', openSync);
+      if (syncOn()) sb.classList.add('synced');
+      act.appendChild(sb);
+      if (S.mySongs.length && !syncOn()) act.appendChild(mkBtn('Send to phone', sendBook));
       if (S.mySongs.length) act.appendChild(mkBtn('Back up', exportBook));
       act.appendChild(mkBtn('Restore', () => $('restoreFile').click()));
       row.appendChild(act);
@@ -1093,6 +1166,7 @@ async function importBook(file) {
 
 function closeSheets() {
   $('menuSheet').hidden = true;
+  $('syncSheet').hidden = true;
   $('theorySheet').hidden = true;
 }
 
@@ -1283,6 +1357,21 @@ function init() {
   loadSong(S.songRef, { resetTranspose: false });
   setMode(hash ? 'chord' : S.mode);
   if (bookLink) receiveBook(bookLink);
+  $('syncConnect').onclick = () => {
+    const token = $('syncKey').value.trim();
+    const repo = ($('syncRepo').value.trim() || DEFAULT_REPO).replace(/^https?:\/\/github\.com\//, '').replace(/\.git$|\/$/g, '');
+    if (!/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(token)) { syncStatus('That does not look like a GitHub key — it starts with github_pat_', 'err'); return; }
+    SY.cfg = { token, repo, base: {}, sig: null, pending: true };
+    saveSync();
+    $('syncKey').value = '';
+    updateSyncSheet();
+    doSync({ quiet: false });
+  };
+  $('syncNow').onclick = () => doSync({ quiet: false });
+  $('syncOffBtn').onclick = () => { SY.cfg = { repo: SY.cfg.repo }; saveSync(); SY.status = ''; updateSyncSheet(); renderSongList(); toast('This device is disconnected — your songs stay here'); };
+  if (syncOn()) doSync();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && syncOn()) doSync(); });
+  window.addEventListener('online', () => syncOn() && doSync());
   window.addEventListener('hashchange', () => {
     if (location.hash.startsWith('#book=')) { const b = location.hash.slice(6); setMode('songs'); receiveBook(b); }
   });
