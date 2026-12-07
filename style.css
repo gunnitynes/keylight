@@ -12,6 +12,7 @@
   --ice: #60A5FA;
   --a2: #1840B8;
   --warn: #F5A524;
+  --next: #FF8A1F;   /* everything about the NEXT chord */
   --sans: 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
   --safe-l: env(safe-area-inset-left, 0px);
@@ -195,9 +196,10 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .pnav:active { background: var(--s3); }
 .nowlbl { font-size: 9.5px; letter-spacing: 0.2em; color: var(--t3); }
 .nowlbl .roman { letter-spacing: 0; margin-left: 4px; }
+.nextbox .nowlbl:first-child { color: var(--next); opacity: 0.85; }
 .nowsym { font-size: clamp(38px, 12vh, 66px); font-weight: 700; line-height: 1.02; white-space: nowrap; cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
 .nowsub { font-size: 11px; color: var(--t2); line-height: 1.3; margin-top: 2px; }
-.nextsym { font-size: clamp(22px, 6vh, 34px); font-weight: 600; color: var(--ice); white-space: nowrap; cursor: pointer; }
+.nextsym { font-size: clamp(22px, 6vh, 34px); font-weight: 700; color: var(--next); white-space: nowrap; cursor: pointer; }
 .then #sThen { color: var(--t2); letter-spacing: 0; font-size: 13px; font-weight: 600; margin-left: 4px; }
 
 .pkb { height: 30vh; padding: 2px 6px calc(4px + var(--safe-b)); }
@@ -250,7 +252,8 @@ body.perform .pmap { padding-right: 52px; }
 .sg.past .l { color: var(--t2); }
 .sg.now .c { background: var(--accent); color: #031512; padding: 0 7px; margin-right: 4px; }
 .sg.now .l { color: #fff; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 4px; text-decoration-thickness: 2px; }
-.sg.nx .c { box-shadow: inset 0 0 0 1.5px var(--ice); color: var(--ice); padding: 0 7px; margin-right: 4px; }
+.sg.nx .c { box-shadow: inset 0 0 0 2px var(--next); background: rgba(255, 138, 31, 0.16); color: #FFB066; padding: 0 7px; margin-right: 4px; }
+.ln.bars .sg.nx .c { border-color: transparent; }
 .ln.bars .lrow { gap: 6px; }
 .ln.bars .sg .c { height: 30px; line-height: 30px; font-size: 16px; padding: 0 12px; min-width: 48px; text-align: center; border: 1px solid var(--line2); }
 .ln.bars .sg.now .c { border-color: transparent; }
@@ -295,10 +298,10 @@ body.perform .pmap { padding-right: 52px; }
 .kbwrap svg .nm { font-family: var(--sans); font-weight: 700; text-anchor: middle; fill: #07070F; }
 .kbwrap svg .b + .nm, .kbwrap svg .nm.onb { fill: #04110f; }
 .kbwrap svg .dg { font-family: var(--mono); text-anchor: middle; fill: rgba(7, 7, 15, 0.62); }
-.kbwrap svg .ghost { fill: none; stroke: var(--ice); stroke-width: 1.6; opacity: 0.95; }
+.kbwrap svg .ghost { fill: var(--next); stroke: #07070F; stroke-width: 1; }
 .kbwrap svg .heard { fill: #fff; stroke: #07070F; stroke-width: 0.8; }
 .kbwrap svg .cmark { font-family: var(--mono); fill: rgba(7, 7, 15, 0.35); text-anchor: middle; }
-.kbwrap svg .held { fill: none; stroke: #F5A524; stroke-width: 2; }
+.kbwrap svg .held { fill: none; stroke: #fff; stroke-width: 2; }
 
 /* sheets */
 .sheet {
