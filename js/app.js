@@ -764,6 +764,7 @@ function renderSongList() {
     if (isBook) {
       const act = document.createElement('div');
       act.className = 'grpact';
+      if (S.mySongs.length) act.appendChild(mkBtn('Send to phone', sendBook));
       if (S.mySongs.length) act.appendChild(mkBtn('Back up', exportBook));
       act.appendChild(mkBtn('Restore', () => $('restoreFile').click()));
       row.appendChild(act);
@@ -1019,6 +1020,54 @@ function exportBook() {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 
+// ---- moving the songbook between devices: the whole book rides in the link's #fragment,
+// which the browser never sends to any server ----
+const b64url = bytes => { let t = ''; for (let i = 0; i < bytes.length; i += 0x8000) t += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(t).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+const unb64url = str => Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function squeeze(text, dir) {
+  const stream = new Blob([text]).stream().pipeThrough(dir === 'in' ? new CompressionStream('deflate-raw') : new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+async function sendBook() {
+  const songs = S.mySongs.map(({ id, title, artist, cat, text, fromLib, transpose }) => ({ id, title, artist, cat, text, fromLib, transpose }));
+  const packed = b64url(await squeeze(JSON.stringify({ v: 1, songs }), 'in'));
+  const url = location.origin + location.pathname + '#book=' + packed;
+  const n = songs.length, title = `Keylight songbook · ${n} song${n > 1 ? 's' : ''}`;
+  if (navigator.share) {
+    try { await navigator.share({ title, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(url); toast(`Link copied — send it to your phone and open it there (${n} songs)`); }
+  catch { prompt('Copy this link and open it on your phone:', url); }
+}
+async function receiveBook(packed) {
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    const d = JSON.parse(new TextDecoder().decode(await squeeze(unb64url(packed), 'out')));
+    const r = mergeSongs(d.songs);
+    save();
+    renderSongList();
+    toast(r.added || r.updated ? `Songbook received: ${r.added} new${r.updated ? `, ${r.updated} updated` : ''}` : 'You already have all these songs');
+  } catch { toast('That songbook link is cut off or broken — try sending it again'); }
+}
+// add songs; a song with the same title but different chords/lyrics is updated to the incoming version
+function mergeSongs(songs) {
+  if (!Array.isArray(songs)) throw new Error('no songs');
+  let added = 0, updated = 0;
+  for (const s of songs) {
+    if (!s || typeof s.text !== 'string' || !parseSheet(s.text).length) continue;
+    const same = S.mySongs.find(x => titleKey(x.title) === titleKey(s.title || ''));
+    if (same) {
+      if (same.text !== s.text) { same.text = s.text; if (s.cat) same.cat = String(s.cat); updated++; }
+      continue;
+    }
+    const id = S.mySongs.some(x => x.id === s.id) || !s.id ? 's' + Date.now().toString(36) + added : String(s.id);
+    S.mySongs.push({ id, title: String(s.title || 'Song'), artist: String(s.artist || ''), cat: s.cat ? String(s.cat) : undefined, text: s.text,
+      fromLib: s.fromLib || undefined, added: s.added || Date.now() - added, opened: s.opened, transpose: +s.transpose || 0 });
+    added++;
+  }
+  return { added, updated };
+}
+
 async function importBook(file) {
   try {
     const d = JSON.parse(await file.text());
@@ -1223,6 +1272,8 @@ function init() {
   updateRotateHint();
 
   // start
+  const bookLink = location.hash.startsWith('#book=') ? location.hash.slice(6) : '';
+  if (bookLink) { S.mode = 'songs'; history.replaceState(null, '', location.pathname); }
   const hash0 = decodeURIComponent(location.hash.slice(1));
   const hash = hash0 && hash0 !== S.chordText && parseChord(hash0) ? hash0 : ''; // a shared chord link
   const startChord = hash || S.chordText;
@@ -1231,8 +1282,12 @@ function init() {
   if (!S.songRef || !songSource(S.songRef)) S.songRef = { lib: LIBRARY.findIndex(x => x.title.startsWith('Pop progression')) };
   loadSong(S.songRef, { resetTranspose: false });
   setMode(hash ? 'chord' : S.mode);
+  if (bookLink) receiveBook(bookLink);
+  window.addEventListener('hashchange', () => {
+    if (location.hash.startsWith('#book=')) { const b = location.hash.slice(6); setMode('songs'); receiveBook(b); }
+  });
 
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 }
 
 init();
