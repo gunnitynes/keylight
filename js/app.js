@@ -1,6 +1,6 @@
 import {
   parseChord, voice, inversionCount, inversionLabel, alsoKnownAs, buildDescription, usesBass,
-  smoothInversion, estimateKey, keyName, keyUsesFlats, transposeSymbol, romanNumeral, mod,
+  smoothInversion, estimateKey, keyName, keyUsesFlats, transposeSymbol, romanNumeral, mod, respellSymbol, pcName,
 } from './chords.js';
 import { LIBRARY, parseSheet, parseSong, splitSongs, repairFlats } from './songs.js';
 import { ChordMatcher, MicListener, MidiListener } from './listen.js';
@@ -19,6 +19,7 @@ const S = Object.assign({
   songRef: null,      // {lib: index} or {mine: id}
   transpose: 0,
   smooth: true,
+  acc: 'auto',     // chord spelling: 'auto' (as the key spells it) | 'sharp' | 'flat'
   sens: 0.5,
   rotateDismissed: false,
   kbSize: 'm',
@@ -42,8 +43,8 @@ const R = {               // runtime (not saved)
 
 function load() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
 function save() {
-  const { mode, chordText, inv, lh, recent, mySongs, songRef, transpose, smooth, sens, rotateDismissed, kbSize, txt, perform, installDismissed } = S;
-  try { localStorage.setItem(STORE, JSON.stringify({ mode, chordText, inv, lh, recent, mySongs, songRef, transpose, smooth, sens, rotateDismissed, kbSize, txt, perform, installDismissed })); } catch {}
+  const { mode, chordText, inv, lh, recent, mySongs, songRef, transpose, smooth, acc, sens, rotateDismissed, kbSize, txt, perform, installDismissed } = S;
+  try { localStorage.setItem(STORE, JSON.stringify({ mode, chordText, inv, lh, recent, mySongs, songRef, transpose, smooth, acc, sens, rotateDismissed, kbSize, txt, perform, installDismissed })); } catch {}
 }
 
 // ---------------- audio ----------------
@@ -302,20 +303,23 @@ function loadSong(ref, { resetTranspose = true } = {}) {
   const orig = items0.map(it => parseChord(it.sym)).filter(Boolean);
   const k0 = estimateKey(orig);
   const k1 = { tonic: mod(k0.tonic + S.transpose), minor: k0.minor };
-  const flats = keyUsesFlats(k1);
-  const items = items0.map(it => ({ ...it, sym: transposeSymbol(it.sym, S.transpose, flats) }));
+  const flats = S.acc === 'sharp' ? false : S.acc === 'flat' ? true : keyUsesFlats(k1);
+  const items = items0.map(it => ({ ...it, sym: respellSymbol(transposeSymbol(it.sym, S.transpose, flats), S.acc) }));
   const chords = items.map(it => parseChord(it.sym));
   const voicings = [];
   let prev = null;
   for (const ch of chords) {
     const inv = S.smooth ? smoothInversion(ch, 'auto', prev) : 0;
     const v = voice(ch, inv, 'auto');
+    // always-sharp / always-flat: the keys are named the plain way too (G♯ chord: G♯ C D♯, not B♯)
+    if (S.acc === 'sharp' || S.acc === 'flat') for (const n of [...v.all, ...v.rh, ...(v.bass ? [v.bass] : [])]) n.name = pcName(n.midi, S.acc === 'flat');
     voicings.push(v);
     prev = v.rh.map(n => n.midi);
   }
   const withBass = voicings.some(v => v.bass);
   const allM = voicings.flatMap(v => v.all.map(n => n.midi));
-  R.song = { title: src.title, artist: src.artist, items, lines: parsed.lines, chords, voicings, key: k1, range: rangeFor(withBass), span: [Math.min(...allM), Math.max(...allM)] };
+  const keyLabel = S.acc === 'sharp' || S.acc === 'flat' ? pcName(k1.tonic, S.acc === 'flat') + (k1.minor ? ' minor' : ' major') : keyName(k1);
+  R.song = { title: src.title, artist: src.artist, items, lines: parsed.lines, chords, voicings, key: k1, keyLabel, range: rangeFor(withBass), span: [Math.min(...allM), Math.max(...allM)] };
   R.idx = 0;
   save();
   R.laneScrolled = false;
@@ -368,7 +372,7 @@ function renderSong() {
   }
   $('songTitle').textContent = song.title;
   updateMenu();
-  $('keyName').textContent = keyName(song.key);
+  $('keyName').textContent = song.keyLabel || keyName(song.key);
   $('tAmt').textContent = S.transpose ? (S.transpose > 0 ? '+' : '') + S.transpose + ' st' : 'original';
   const n = song.chords.length;
   updateLane();
@@ -1015,6 +1019,7 @@ function updateMenu() {
   $('bookBtn').textContent = inBook ? '★ In songbook — remove' : '☆ Add to songbook';
   $('editBtn').hidden = !inBook;
   document.querySelectorAll('#voiceSeg button').forEach(b => b.classList.toggle('on', (b.dataset.v === 'smooth') === S.smooth));
+  document.querySelectorAll('#accSeg button').forEach(b => b.classList.toggle('on', b.dataset.a === (S.acc || 'auto')));
   document.querySelectorAll('#kbSeg button').forEach(b => b.classList.toggle('on', b.dataset.k === S.kbSize));
   document.querySelectorAll('#txtSeg button').forEach(b => b.classList.toggle('on', b.dataset.t === S.txt));
   $('installHelp').innerHTML = installText();
@@ -1063,6 +1068,12 @@ function init() {
   $('voiceSeg').onclick = e => {
     const v = e.target.dataset.v; if (!v) return;
     S.smooth = v === 'smooth'; save();
+    if (R.song) { const i = R.idx; loadSong(S.songRef, { resetTranspose: false }); goTo(i); }
+    updateMenu();
+  };
+  $('accSeg').onclick = e => {
+    const a = e.target.dataset.a; if (!a) return;
+    S.acc = a; save();
     if (R.song) { const i = R.idx; loadSong(S.songRef, { resetTranspose: false }); goTo(i); }
     updateMenu();
   };

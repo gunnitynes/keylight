@@ -9,6 +9,25 @@ const SHARP_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A
 const FLAT_NAMES = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'];
 export const pcName = (pc, flats) => (flats ? FLAT_NAMES : SHARP_NAMES)[mod(pc)];
 
+// Enharmonic spelling of a chord symbol's root and bass: 'sharp' -> G#, A#, C#…,
+// 'flat' -> Ab, Bb, Db…, anything else -> left as written. Naturals stay natural
+// (and Cb/Fb/E#/B# become B/E/F/C).
+const RESPELL_PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+const ASCII_SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const ASCII_FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+export function respellSymbol(sym, mode) {
+  if (mode !== 'sharp' && mode !== 'flat') return sym;
+  const names = mode === 'sharp' ? ASCII_SHARP : ASCII_FLAT;
+  const one = (letter, acc) => {
+    if (!acc) return letter;
+    const d = { '#': 1, '♯': 1, '##': 2, b: -1, '♭': -1, bb: -2 }[acc] || 0;
+    return names[mod(RESPELL_PC[letter] + d)];
+  };
+  return String(sym)
+    .replace(/^([A-G])(##|bb|#|b|♯|♭)?/, (m, l, a) => one(l, a))
+    .replace(/\/([A-G])(##|bb|#|b|♯|♭)?$/, (m, l, a) => '/' + one(l, a));
+}
+
 const accStr = a => (a > 0 ? '♯'.repeat(a) : '♭'.repeat(-a));
 
 function makeNote(letterIdx, acc) {
